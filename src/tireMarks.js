@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { waveHeight, isWater } from './water.js';
+import { CAR_SCALE } from './carForm.js';
 
 const MAX_QUADS = 9000;
 const STEP = 1.8;
@@ -7,8 +8,8 @@ const LIFE = 26;
 const WIDTH = 0.62;
 const TRACK = 2.3;
 const SKI_GAUGE = 2.7;
-const CAR_GAUGE = 3.13;
-const CAR_AXLE = 4.42;
+const CAR_GAUGE = 2.16 * CAR_SCALE;
+const CAR_AXLE = 3.05 * CAR_SCALE;
 const AXLE = 3.05;
 
 const VERT = /* glsl */ `

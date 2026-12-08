@@ -3,7 +3,7 @@ import { cachedGeometry, glow } from './toon.js';
 import { HullForm, back, box, merge, mix, morphTime, seg, sideways, smooth, tube } from './hullForm.js';
 
 const SPEC = { key: 'car', hatch: false, jaws: false };
-export const CAR_SCALE = 1.45;
+export const CAR_SCALE = 1.3;
 export const CAR_RIDE = 0.5;
 const WHEEL_X = 2.16;
 const WHEEL_R = 0.74;

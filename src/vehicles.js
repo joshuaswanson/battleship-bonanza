@@ -2,7 +2,7 @@ import { TruckForm } from './truck.js';
 import { JetForm } from './jetForm.js';
 import { HeliForm } from './heliForm.js';
 import { TankForm } from './tankForm.js';
-import { CarForm } from './carForm.js';
+import { CarForm, CAR_SCALE } from './carForm.js';
 import { SubForm } from './subForm.js';
 import { CartForm } from './cartForm.js';
 import { SkiForm } from './skiForm.js';
@@ -45,7 +45,7 @@ const flying = { cruising: inFlight, speed: 2.3, thrust: 4, launchPeak: LOW_PEAK
 
 export const VEHICLES = {
   truck: { ...BASE, ...wheeled, Form: TruckForm, mud: true, trail: 'dirt', engine: 'truck' },
-  car: { ...BASE, ...wheeled, Form: CarForm, body: { offset: 4.2, radius: 3.3, axis: 7.2 }, speed: 1.75, thrust: 2.8, grip: 4, marks: 'asphalt', engine: 'car' },
+  car: { ...BASE, ...wheeled, Form: CarForm, launchPeak: 0, body: { offset: 2.9 * CAR_SCALE, radius: 2.28 * CAR_SCALE, axis: 4.97 * CAR_SCALE }, speed: 1.75, thrust: 2.8, grip: 4, marks: 'asphalt', engine: 'car' },
   scooter: { ...BASE, ...wheeled, Form: ScooterForm, speed: 1.25, thrust: 2.2, grip: 3, marks: null, engine: 'scooter' },
   tank: { ...BASE, ...wheeled, Form: TankForm, launchPeak: 0, trail: 'sand', impact: SOOT_IMPACT, shoreImpact: SOOT_IMPACT, engine: 'tank' },
   jet: { ...BASE, ...flying, Form: JetForm, engine: 'jet' },
