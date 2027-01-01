@@ -2,51 +2,26 @@ import * as THREE from 'three';
 import { GROUPS, ITEMS, ITEM_IDS, STATS, statsFor } from './items.js';
 import { t, itemName, itemBlurb, comboName } from './i18n.js';
 import { buildYard } from './yardProps.js';
-import { buildBoat, disposeBoat, buildItemModel, slotLock, laserWobble, aimLaserGun, buildMine, buildMissile, buildHook, aimTurret, spendMissile, reloadMissile, updateMissileTips, missileDirection, stepGun, stepLaser, stepFlame, stepSaw, flameDirection, newHeat, gunDirection, flashGun, laserDirection, pointLaserGun, launchMine, reloadMine, updateMineHolder } from './boatModel.js';
+import { buildBoat, disposeBoat, slotLock, laserWobble, aimLaserGun, buildMine, buildMissile, buildHook, aimTurret, spendMissile, reloadMissile, updateMissileTips, missileDirection, stepGun, stepLaser, stepFlame, stepSaw, flameDirection, newHeat, gunDirection, flashGun, laserDirection, pointLaserGun, launchMine, reloadMine, updateMineHolder } from './boatModel.js';
 import { createWater, seaWaves as waveHeight } from './water.js';
 import { Effects } from './effects.js';
 import { SUN_DIR, createSky } from './world.js';
-import { toon, outlined } from './toon.js';
+import { toon } from './toon.js';
+import { ItemStudio } from './itemStudio.js';
 
 export const PAINTS = [{ value: 0xff5a5f }, { value: 0xffb400 }, { value: 0x3ddc97 }, { value: 0x4d9de0 }, { value: 0xb57edc }, { value: 0xff8fc7 }];
 
 const $ = (id) => document.getElementById(id);
 const hex = (n) => `#${n.toString(16).padStart(6, '0')}`;
 const POOL_RADIUS = 13;
-
-function renderThumbnails() {
-  const size = 220;
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-  renderer.setSize(size, size);
-  const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x9fd8e8, 1.6));
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
-  sun.position.set(4, 8, 6);
-  scene.add(sun);
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
-  const thumbs = {};
-  for (const id of ITEM_IDS) {
-    const model = buildItemModel(id, 0xff5a5f);
-    scene.add(model);
-    model.updateMatrixWorld(true);
-    const box = new THREE.Box3();
-    model.traverseVisible((o) => {
-      if (!o.isMesh) return;
-      o.geometry.computeBoundingBox();
-      box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));
-    });
-    const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const dist = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(15))) * 0.82;
-    camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, 0.7, 1.25).normalize(), dist);
-    camera.lookAt(sphere.center);
-    renderer.render(scene, camera);
-    thumbs[id] = renderer.domElement.toDataURL('image/png');
-    scene.remove(model);
-  }
-  renderer.dispose();
-  renderer.forceContextLoss();
-  return thumbs;
-}
+const BOAT_SPAN = 10.5;
+const BOAT_HEIGHT = 7.6;
+const TAP_TRAVEL = 6;
+const TILE_SPIN = 1.7;
+const SLOT_KEYS = ['O', 'P'];
+const SLOT_NAMES = ['frontSlot', 'backSlot'];
+const TRAY_ORDER = GROUPS.flatMap((g) => ITEM_IDS.filter((id) => ITEMS[id].group === g.id));
+const fits = (id, slot) => (slotLock(id) ?? slot) === slot;
 
 export class Loadout {
   constructor({ setup, sfx, onChange }) {
@@ -54,19 +29,21 @@ export class Loadout {
     this.sfx = sfx;
     this.onChange = onChange;
     this.active = false;
-    this.prevStats = statsFor(setup.items.filter(Boolean));
+    this.openSlot = null;
+    this.tapSlot = 0;
 
-    this.buildTray();
+    this.buildSlots();
     this.buildIdentity();
     this.initPreview();
-    this.initScrollbar();
     this.heat = { machinegun: newHeat(), laser: newHeat(), flamethrower: newHeat(), saw: newHeat() };
     this.busy = {};
     this.heldSlots = new Set();
     this.autoFire = { machinegun: 0, laser: 0, flamethrower: 0, saw: 0 };
     const slotFor = { KeyO: 0, KeyP: 1 };
     addEventListener('keydown', (e) => {
-      if (!this.active || e.target instanceof HTMLInputElement || e.repeat) return;
+      if (!this.active || e.repeat) return;
+      if (e.code === 'Escape') return this.closePicker();
+      if (e.target instanceof HTMLInputElement) return;
       const slot = slotFor[e.code];
       if (slot === undefined) return;
       this.sfx.unlock();
@@ -79,80 +56,148 @@ export class Loadout {
   }
 
   relabel() {
-    this.buildTray();
+    this.buildSlots();
     this.buildIdentity();
+    if (this.openSlot !== null) this.buildTiles();
     this.refresh();
-    this.showThumbs();
   }
 
-  get thumbs() {
-    return (this.renderedThumbs ??= renderThumbnails());
+  get studio() {
+    return (this.itemStudio ??= new ItemStudio());
   }
 
   showThumbs() {
-    for (const img of document.querySelectorAll('img[data-thumb]')) if (!img.getAttribute('src')) img.src = this.thumbs[img.dataset.thumb];
+    for (const img of document.querySelectorAll('img[data-thumb]')) if (!img.getAttribute('src')) img.src = this.studio.icon(img.dataset.thumb);
   }
 
-  buildTray() {
-    this.tab ??= GROUPS[0].id;
-    $('tabs').innerHTML = GROUPS.map(
-      (g) => `<button class="tab" role="tab" id="tab-${g.id}" data-group="${g.id}" aria-controls="group-${g.id}">${t(`group_${g.id}`)}</button>`,
+  buildSlots() {
+    $('slots').innerHTML = SLOT_KEYS.map(
+      (key, slot) => `<button class="slot-card" data-slot="${slot}" aria-controls="picker">
+        <img alt="" draggable="false" />
+        <span class="slot-text"><small>${t(SLOT_NAMES[slot])}</small><b></b></span>
+        <kbd class="touch-hide">${key}</kbd>
+        <svg class="slot-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7" /></svg>
+      </button>`,
     ).join('');
-    for (const tab of document.querySelectorAll('.tab')) {
-      tab.addEventListener('click', () => {
-        if (this.tab === tab.dataset.group) return;
-        this.tab = tab.dataset.group;
-        this.sfx.play('pick');
-        this.showTab();
-      });
-      tab.addEventListener('keydown', (e) => {
-        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-        if (!step) return;
-        const tabs = [...document.querySelectorAll('.tab')];
-        const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
-        next.focus();
-        next.click();
-      });
-    }
-    $('item-groups').innerHTML = GROUPS.map(
-      (g) => `<section class="group" id="group-${g.id}" role="tabpanel" aria-labelledby="tab-${g.id}" data-group="${g.id}">
-        <div class="tiles">
-          ${ITEM_IDS.filter((id) => ITEMS[id].group === g.id)
-            .map(
-              (id) => `<button class="tile" data-id="${id}" aria-pressed="false">
-                <img data-thumb="${id}" alt="" draggable="false" />
-                <span class="tile-name">${itemName(id)}</span>
-                <span class="tile-key"></span>
-              </button>`,
-            )
-            .join('')}
-        </div>
-      </section>`,
-    ).join('');
-    this.tiles = [...document.querySelectorAll('.tile[data-id]')];
-    this.showTab();
-    for (const tile of this.tiles) {
-      const id = tile.dataset.id;
-      tile.addEventListener('click', () => this.toggle(id, tile));
-      tile.addEventListener('mouseenter', (e) => {
-        this.showDetail(id, e.clientY);
+    this.cards = [...document.querySelectorAll('.slot-card')];
+    this.cards.forEach((card, slot) => card.addEventListener('click', () => (this.openSlot === slot ? this.closePicker() : this.openPicker(slot))));
+    $('btn-picker-close').onclick = () => this.closePicker();
+  }
+
+  openPicker(slot) {
+    this.sfx.unlock();
+    this.sfx.play('pick');
+    this.openSlot = slot;
+    this.buildTiles();
+    this.refreshPicker();
+    $('picker').classList.add('on');
+    const tile = this.tileFor(this.setup.items[slot]);
+    tile.focus({ preventScroll: true });
+    $('tiles').scrollLeft = tile.offsetLeft - ($('tiles').offsetWidth - tile.offsetWidth) / 2;
+    this.aimCamera();
+  }
+
+  closePicker() {
+    if (this.openSlot === null) return;
+    const card = this.cards[this.openSlot];
+    this.openSlot = null;
+    this.sfx.play('plop');
+    $('picker').classList.remove('on');
+    this.refreshPicker();
+    card.focus({ preventScroll: true });
+    this.aimCamera();
+  }
+
+  tileFor(id) {
+    return $('tiles').querySelector(`[data-id="${id}"]`);
+  }
+
+  buildTiles() {
+    const slot = this.openSlot;
+    $('tiles').innerHTML = TRAY_ORDER.filter((id) => fits(id, slot))
+      .map(
+        (id, i) => `<button class="tile" data-id="${id}" aria-label="${itemName(id)}" style="--i:${i}">
+          <canvas></canvas><span>${itemName(id)}</span>
+        </button>`,
+      )
+      .join('');
+    this.exhibits = [...$('tiles').children].map((tile) => ({ id: tile.dataset.id, canvas: tile.querySelector('canvas'), angle: 0, spin: 0 }));
+    for (const { id, canvas } of this.exhibits) this.studio.draw(id, canvas, 0);
+    for (const tile of $('tiles').children) {
+      const { id } = tile.dataset;
+      tile.addEventListener('click', () => this.choose(id));
+      tile.addEventListener('mouseenter', () => {
+        this.showInfo(id);
         this.sfx.play('hover');
       });
-      tile.addEventListener('mousemove', (e) => this.placeDetail(e.clientY));
-      tile.addEventListener('mouseleave', () => this.hideDetail());
-      tile.addEventListener('focus', () => {
-        const box = tile.getBoundingClientRect();
-        this.showDetail(id, box.top + box.height / 2);
-      });
-      tile.addEventListener('blur', () => this.hideDetail());
+      tile.addEventListener('mouseleave', () => this.showInfo(this.setup.items[slot]));
+      tile.addEventListener('focus', () => this.showInfo(id));
     }
   }
 
-  showTab() {
-    for (const tab of document.querySelectorAll('.tab')) tab.setAttribute('aria-selected', String(tab.dataset.group === this.tab));
-    for (const group of document.querySelectorAll('.group')) group.hidden = group.dataset.group !== this.tab;
-    this.hideDetail();
-    this.placeScrollbar?.();
+  itemsWith(id, slot) {
+    const items = [...this.setup.items];
+    if (items[1 - slot] === id) items[1 - slot] = items[slot];
+    items[slot] = id;
+    return items;
+  }
+
+  canChoose(id, slot) {
+    return this.itemsWith(id, slot).every(fits);
+  }
+
+  choose(id) {
+    const slot = this.openSlot;
+    this.sfx.unlock();
+    if (this.setup.items[slot] !== id) {
+      this.setup.items.splice(0, 2, ...this.itemsWith(id, slot));
+      this.sfx.play('pick');
+      this.refresh();
+      this.squashVel -= 4;
+    }
+    const tile = this.tileFor(id);
+    tile.classList.remove('picked');
+    void tile.offsetWidth;
+    tile.classList.add('picked');
+    this.demo(slot);
+  }
+
+  turnWeapons(dt) {
+    if (this.openSlot === null) return;
+    for (const exhibit of this.exhibits) {
+      const up = exhibit.id === this.spotlight || exhibit.id === this.setup.items[this.openSlot];
+      exhibit.spin += ((up ? TILE_SPIN : 0) - exhibit.spin) * (1 - Math.exp(-5 * dt));
+      if (up) exhibit.angle = (exhibit.angle + exhibit.spin * dt) % (Math.PI * 2);
+      else if (exhibit.angle) {
+        const rest = exhibit.angle > Math.PI ? Math.PI * 2 : 0;
+        exhibit.angle += (rest - exhibit.angle) * (1 - Math.exp(-7 * dt));
+        if (Math.abs(rest - exhibit.angle) < 0.01) exhibit.angle = 0;
+      } else continue;
+      this.studio.draw(exhibit.id, exhibit.canvas, exhibit.angle);
+    }
+  }
+
+  showInfo(id) {
+    this.spotlight = id;
+    for (const tile of $('tiles').children) tile.classList.toggle('up', tile.dataset.id === id);
+    $('picker-name').textContent = itemName(id);
+    $('picker-blurb').textContent = itemBlurb(id);
+    const stats = statsFor(this.canChoose(id, this.openSlot) ? this.itemsWith(id, this.openSlot) : this.setup.items);
+    $('stats').innerHTML = STATS.map((s) => {
+      const pips = Array.from({ length: 5 }, (_, i) => `<i class="${i < stats[s.id] ? 'on' : ''}"></i>`).join('');
+      return `<div class="stat" style="--stat:${s.color}"><span>${t(`stat_${s.id}`)}</span><div class="pips">${pips}</div></div>`;
+    }).join('');
+  }
+
+  refreshPicker() {
+    this.cards.forEach((card, slot) => card.setAttribute('aria-expanded', String(slot === this.openSlot)));
+    if (this.openSlot === null) return;
+    const current = this.setup.items[this.openSlot];
+    for (const tile of $('tiles').children) {
+      tile.setAttribute('aria-pressed', String(tile.dataset.id === current));
+      tile.disabled = !this.canChoose(tile.dataset.id, this.openSlot);
+    }
+    this.showInfo(current);
   }
 
   buildIdentity() {
@@ -161,7 +206,10 @@ export class Loadout {
     ).join('');
     for (const swatch of document.querySelectorAll('.swatch')) {
       swatch.addEventListener('click', () => {
-        this.setup.color = Number(swatch.dataset.color);
+        const swatches = [...document.querySelectorAll('.swatch')];
+        const alone = swatches.filter((s) => s.offsetWidth).length === 1;
+        const chosen = alone ? swatches[(swatches.indexOf(swatch) + 1) % swatches.length] : swatch;
+        this.setup.color = Number(chosen.dataset.color);
         this.sfx.unlock();
         this.sfx.play('boing');
         this.refresh();
@@ -178,123 +226,23 @@ export class Loadout {
     });
   }
 
-  toggle(id, tile) {
-    this.sfx.unlock();
-    const items = this.setup.items;
-    const at = items.indexOf(id);
-    if (at >= 0) {
-      items[at] = null;
-      this.sfx.play('plop');
-    } else if (!this.place(id)) {
-      this.sfx.play('nope');
-      tile.classList.remove('full');
-      void tile.offsetWidth;
-      tile.classList.add('full');
-      return;
-    } else {
-      this.sfx.play('pick');
-      tile.classList.remove('picked');
-      void tile.offsetWidth;
-      tile.classList.add('picked');
-    }
-    this.refresh();
-    this.squashVel -= 4;
-  }
-
-  place(id) {
-    const items = this.setup.items;
-    const lock = slotLock(id);
-    if (lock === undefined) {
-      const free = items.indexOf(null);
-      if (free < 0) return false;
-      items[free] = id;
-      return true;
-    }
-    const other = 1 - lock;
-    if (items[lock]) {
-      if (items[other] || slotLock(items[lock]) === lock) return false;
-      items[other] = items[lock];
-    }
-    items[lock] = id;
-    return true;
-  }
-
-  canSwap() {
-    const [a, b] = this.setup.items;
-    return !!a && !!b && slotLock(a) === undefined && slotLock(b) === undefined;
-  }
-
-  swap() {
-    if (!this.canSwap()) return;
-    this.sfx.unlock();
-    this.setup.items.reverse();
-    this.sfx.play('pick');
-    this.refresh();
-    this.squashVel -= 4;
-  }
-
-  showDetail(id, y) {
-    const el = $('item-detail');
-    const lock = slotLock(id);
-    const note = lock === undefined ? '' : `<em class="slot-lock">${t(lock === 0 ? 'frontOnly' : 'backOnly')}</em>`;
-    el.innerHTML = `<img data-thumb="${id}" alt="" /><div><h3>${itemName(id)}</h3><p>${itemBlurb(id)}</p>${note}</div>`;
-    this.showThumbs();
-    el.classList.add('on');
-    this.placeDetail(y);
-  }
-
-  placeDetail(y) {
-    const el = $('item-detail');
-    const tray = document.querySelector('.tray').getBoundingClientRect();
-    const half = el.offsetHeight / 2;
-    el.style.right = `${innerWidth - tray.left + 14}px`;
-    el.style.top = `${Math.max(12 + half, Math.min(innerHeight - 12 - half, y))}px`;
-  }
-
-  hideDetail() {
-    $('item-detail').classList.remove('on');
-  }
-
-  refreshTray() {
-    const items = this.setup.items;
-    for (const tile of this.tiles) {
-      const slot = items.indexOf(tile.dataset.id);
-      tile.setAttribute('aria-pressed', slot >= 0 ? 'true' : 'false');
-      tile.querySelector('.tile-key').textContent = slot === 0 ? 'O' : slot === 1 ? 'P' : '';
-    }
-    const count = items.filter(Boolean).length;
-    const start = $('btn-start');
-    start.disabled = count < 2;
-    start.textContent = count === 2 ? t('next') : t(count === 1 ? 'pickOne' : 'pickTwo');
-  }
-
   refresh() {
     const { items, color } = this.setup;
-    this.refreshTray();
     for (const swatch of document.querySelectorAll('.swatch')) {
-      swatch.setAttribute('aria-pressed', Number(swatch.dataset.color) === color ? 'true' : 'false');
+      swatch.setAttribute('aria-pressed', String(Number(swatch.dataset.color) === color));
     }
-
-    $('slots').innerHTML = [0, 1]
-      .map((i) => {
-        const id = items[i];
-        const key = i === 0 ? 'O' : 'P';
-        const where = `<small class="slot-where">${t(i === 0 ? 'frontSlot' : 'backSlot')}</small>`;
-        return id
-          ? `<button class="slot-chip" data-remove="${id}"><kbd>${key}</kbd>${where}<img data-thumb="${id}" alt="" /><span>${itemName(id)}</span></button>`
-          : `<div class="slot-chip empty"><kbd>${key}</kbd>${where}<span>${t('emptySlot')}</span></div>`;
-      })
-      .join('') + (this.canSwap() ? `<button class="slot-swap" aria-label="${t('swapSlots')}" title="${t('swapSlots')}"><svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg></button>` : '');
-    $('slots').querySelector('.slot-swap')?.addEventListener('click', () => this.swap());
-    for (const chip of document.querySelectorAll('.slot-chip[data-remove]')) {
-      chip.addEventListener('click', () => {
-        const id = chip.dataset.remove;
-        this.toggle(id, this.tiles.find((tile) => tile.dataset.id === id));
-      });
-    }
+    this.cards.forEach((card, slot) => {
+      const img = card.querySelector('img');
+      if (img.dataset.thumb !== items[slot]) {
+        img.dataset.thumb = items[slot];
+        img.removeAttribute('src');
+      }
+      card.querySelector('b').textContent = itemName(items[slot]);
+    });
+    this.refreshPicker();
 
     const combo = $('combo-name');
-    const name = comboName(items.filter(Boolean));
+    const name = comboName(items);
     if (combo.textContent !== name) {
       combo.textContent = name;
       combo.classList.remove('pop');
@@ -302,64 +250,9 @@ export class Loadout {
       combo.classList.add('pop');
     }
 
-    const stats = statsFor(items.filter(Boolean));
-    $('stats').innerHTML = STATS.map((s) => {
-      const pips = Array.from({ length: 5 }, (_, i) => {
-        const on = i < stats[s.id];
-        const fresh = on && i >= this.prevStats[s.id];
-        return `<i class="${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" style="--d:${i * 50}ms"></i>`;
-      }).join('');
-      return `<div class="stat" style="--stat:${s.color}"><span>${t(`stat_${s.id}`)}</span><div class="pips">${pips}</div></div>`;
-    }).join('');
-    this.prevStats = stats;
-
-    if (this.renderedThumbs) this.showThumbs();
+    if (this.itemStudio) this.showThumbs();
     this.rebuildBoat();
     this.onChange();
-  }
-
-  initScrollbar() {
-    const tray = document.querySelector('.tray');
-    const bar = $('tray-scroll');
-    const thumb = bar.firstElementChild;
-    const place = () => {
-      const trayBox = tray.getBoundingClientRect();
-      const colBox = tray.parentElement.getBoundingClientRect();
-      const zoom = trayBox.height / tray.offsetHeight || 1;
-      bar.style.top = `${(trayBox.top - colBox.top) / zoom + 22}px`;
-      bar.style.height = `${tray.offsetHeight - 44}px`;
-      bar.style.bottom = 'auto';
-      const overflow = tray.scrollHeight - tray.clientHeight;
-      bar.hidden = overflow < 2;
-      tray.classList.toggle('scrolls', !bar.hidden);
-      if (bar.hidden) return;
-      const track = bar.clientHeight;
-      const size = Math.max(34, (track * tray.clientHeight) / tray.scrollHeight);
-      thumb.style.height = `${size}px`;
-      thumb.style.top = `${((track - size) * tray.scrollTop) / overflow - 3}px`;
-    };
-    tray.addEventListener('scroll', place);
-    new ResizeObserver(place).observe(tray);
-    new ResizeObserver(place).observe(document.getElementById('item-groups'));
-    let drag = null;
-    thumb.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      thumb.setPointerCapture(e.pointerId);
-      drag = { y: e.clientY, top: tray.scrollTop };
-    });
-    thumb.addEventListener('pointermove', (e) => {
-      if (!drag) return;
-      const zoom = tray.getBoundingClientRect().height / tray.offsetHeight || 1;
-      const track = bar.clientHeight - thumb.offsetHeight;
-      tray.scrollTop = drag.top + (((e.clientY - drag.y) / zoom) * (tray.scrollHeight - tray.clientHeight)) / track;
-    });
-    thumb.addEventListener('pointerup', () => (drag = null));
-    bar.addEventListener('pointerdown', (e) => {
-      const up = e.clientY < thumb.getBoundingClientRect().top;
-      tray.scrollBy({ top: (up ? -1 : 1) * tray.clientHeight * 0.8, behavior: 'smooth' });
-    });
-    this.placeScrollbar = place;
-    place();
   }
 
   initPreview() {
@@ -400,7 +293,7 @@ export class Loadout {
 
     let dragging = null;
     canvas.addEventListener('pointerdown', (e) => {
-      dragging = { x: e.clientX };
+      dragging = { x: e.clientX, travel: 0 };
       canvas.setPointerCapture(e.pointerId);
       this.sfx.unlock();
     });
@@ -408,32 +301,65 @@ export class Loadout {
       if (!dragging) return;
       const dx = e.clientX - dragging.x;
       dragging.x = e.clientX;
+      dragging.travel += Math.abs(dx);
       this.spin += dx * 0.012;
       this.spinVel = dx * 0.6;
     });
-    canvas.addEventListener('pointerup', () => (dragging = null));
+    canvas.addEventListener('pointerup', () => {
+      if (dragging?.travel < TAP_TRAVEL) this.tap();
+      dragging = null;
+    });
     canvas.addEventListener('pointercancel', () => (dragging = null));
 
-    const frame = () => {
+    const resize = () => {
       const { width: w, height: h } = canvas.getBoundingClientRect();
       if (!w || !h) return;
       this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / h;
-      const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-      const byWidth = 12.5 / (0.85 * 2 * tan * this.camera.aspect);
-      const byHeight = 6.5 / (0.95 * 2 * tan);
-      const dist = Math.max(12, Math.max(byWidth, byHeight)) * 1.2;
-      this.camera.position.set(12, 8.8, 14.8).setLength(dist);
-      this.camera.lookAt(0, 0.9, 0);
-      this.camera.updateProjectionMatrix();
+      this.aimCamera(true);
       if (this.boat) this.render(0);
     };
-    new ResizeObserver(frame).observe(canvas);
-    addEventListener('resize', frame);
+    new ResizeObserver(resize).observe(canvas);
+  }
+
+  tap() {
+    if (this.openSlot !== null) return this.closePicker();
+    this.demo(this.tapSlot);
+    this.tapSlot = 1 - this.tapSlot;
+  }
+
+  aimCamera(jump = false) {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    if (!w || !h) return;
+    const { offsetWidth, offsetHeight } = $('yard');
+    const top = (document.querySelector('.yard-head').offsetHeight / offsetHeight) * h;
+    const picker = this.openSlot === null ? null : $('picker');
+    const below = picker && picker.offsetWidth === offsetWidth;
+    const bottom = ((below ? picker.offsetTop + $('tiles').firstElementChild.offsetTop * 0.7 : $('yard-bar').offsetTop) / offsetHeight) * h;
+    const right = picker && !below ? (picker.offsetLeft / offsetWidth) * w : w;
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const unitsPerPixel = Math.max(BOAT_SPAN / right, BOAT_HEIGHT / (bottom - top));
+    this.shotGoal = { dist: (unitsPerPixel * h) / (2 * tan), x: right / 2 / w - 0.5, y: (top + bottom) / 2 / h - 0.5 };
+    if (jump || !this.shot) this.shot = { ...this.shotGoal };
+  }
+
+  moveCamera(dt) {
+    if (!this.shot) return;
+    const k = 1 - Math.exp(-9 * dt);
+    for (const key of ['dist', 'x', 'y']) this.shot[key] += (this.shotGoal[key] - this.shot[key]) * k;
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    this.camera.position.set(12, 8.8, 14.8).setLength(this.shot.dist);
+    this.camera.lookAt(0, 1.5, 0);
+    this.camera.aspect = w / h;
+    this.camera.setViewOffset(w, h, -this.shot.x * w, -this.shot.y * h, w, h);
   }
 
   rebuildBoat() {
     this.recharge = null;
+    this.timers = [];
+    this.sawBoost = 0;
+    for (const id of Object.keys(this.autoFire)) this.autoFire[id] = 0;
+    for (const m of this.movers) if (m.grapple) this.scene.remove(m.mesh, m.rope);
+    this.movers = this.movers.filter((m) => !m.grapple);
     if (this.boat) {
       this.scene.remove(this.boat.root);
       disposeBoat(this.boat);
@@ -580,15 +506,8 @@ export class Loadout {
       case 'emp': {
         const c = b.root.position.clone().add(new THREE.Vector3(0, 1.5, 0));
         this.fx.followRing(c, 0x5ff4ff, 11, 0.7);
-        this.fx.followRing(c, 0xffffff, 8, 0.55);
-        this.fx.shell(c, 0x5ff4ff, 11, 0.7);
         for (let i = 0; i < 3; i++) this.fx.sparkBurst(c.x, c.y + 1, c.z, 0x5ff4ff, 10);
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2 + Math.random() * 0.5;
-          const reach = 7 + Math.random() * 5;
-          const end = new THREE.Vector3(Math.cos(a) * reach, 0.2, Math.sin(a) * reach);
-          this.fx.arcTo(() => b.empOrb.getWorldPosition(new THREE.Vector3()), () => end, 0.4);
-        }
+        this.fx.surge(() => b.empOrb.getWorldPosition(new THREE.Vector3()), 12);
         this.sfx.play('emp');
         break;
       }
@@ -731,6 +650,8 @@ export class Loadout {
 
   render(dt) {
     this.time += dt;
+    this.moveCamera(dt);
+    this.turnWeapons(dt);
     const b = this.boat;
     const { root, body, saw, flag, spinners, flames } = b;
 

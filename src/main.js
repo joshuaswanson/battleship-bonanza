@@ -49,7 +49,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(66, 1, 0.5, 3000);
 
 function fitYard() {
-  const yard = document.querySelector('.yard');
+  const yard = $('yard');
   const w = innerWidth;
   const h = innerHeight;
   const compact = h <= 560 && w > h;
@@ -215,7 +215,7 @@ function pickMap(attract) {
 function loadSetup() {
   try {
     const saved = JSON.parse(localStorage.getItem('bb-setup'));
-    if (saved && Array.isArray(saved.items) && saved.items.length === 2 && saved.items.every((id) => id === null || ITEMS[id])) return { ...saved, items: arrange(saved.items) };
+    if (saved && Array.isArray(saved.items) && saved.items.length === 2 && saved.items.every((id) => ITEMS[id])) return { ...saved, items: arrange(saved.items) };
   } catch {}
   return { name: 'Sea Biscuit', color: PAINTS[0].value, items: ['machinegun', 'jetpack'] };
 }
@@ -378,6 +378,8 @@ function goLoadout() {
   hud.show(false);
   showScreen('screen-loadout');
   loadout.active = true;
+  loadout.closePicker();
+  $('btn-start').focus();
 }
 
 const wipe = createWipe($('wipe'), sfx);
@@ -428,7 +430,6 @@ function renderMaps() {
 }
 
 function goMaps() {
-  if (!setup.items.every(Boolean)) return;
   if (session.role === 'guest') return goLobby();
   renderOnlineButton();
   setup.map ??= 'random';
@@ -440,7 +441,6 @@ function goMaps() {
 }
 
 async function startRace() {
-  if (!setup.items.every(Boolean)) return;
   if (session.role === 'host') return startOnline();
   if (session.role === 'guest') return;
   sfx.unlock();
@@ -559,7 +559,6 @@ function menuScreen() {
   } else showScreen('screen-title');
 }
 $('btn-howto').addEventListener('click', () => openHowto($('btn-howto')));
-$('btn-yard-howto').addEventListener('click', () => openHowto($('btn-yard-howto')));
 $('btn-pause-howto').addEventListener('click', () => openHowto($('btn-pause-howto')));
 $('btn-howto-close').addEventListener('click', () => {
   menuScreen();
@@ -1045,8 +1044,10 @@ function frame(now) {
 
   const gloom = mode === 'race' || mode === 'paused' ? (current.world.hazards?.darkness?.(race.player) ?? 0) : 0;
   if (gloom !== lastGloom) $('gloom').style.opacity = (lastGloom = gloom).toFixed(3);
-  if (!(import.meta.env.DEV && window.__bb?.skipRender)) renderer.render(scene, camera);
-  adaptResolution(dt);
+  if (!loadout.active) {
+    if (!(import.meta.env.DEV && window.__bb?.skipRender)) renderer.render(scene, camera);
+    adaptResolution(dt);
+  }
   if (fpsReadout) showFps(dt);
   if (mode === 'loadout') loadout.render(dt);
   requestAnimationFrame(frame);

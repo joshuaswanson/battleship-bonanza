@@ -158,45 +158,33 @@
       </section>
 
       <section id="screen-loadout" class="screen hidden">
-        <div class="item-detail" id="item-detail" role="tooltip"></div>
-        <div class="yard">
+        <canvas id="preview"></canvas>
+        <div class="yard" id="yard">
           <header class="yard-head">
             <button id="btn-back" class="btn btn-small" data-i18n="back">Back</button>
-            <h1 class="yard-title">Battleship Bonanza</h1>
-            <div class="yard-tools">
-              <button id="btn-yard-howto" class="btn btn-small" data-i18n="howto">How to play</button>
-              <button id="btn-yard-settings" class="btn btn-small btn-icon" data-i18n-label="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="gear-hole-yard"><rect width="24" height="24" fill="#fff" /><circle cx="12" cy="12" r="3.4" fill="#000" /></mask></defs><g fill="currentColor" mask="url(#gear-hole-yard)"><circle cx="12" cy="12" r="7.6" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(0 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(45 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(90 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(135 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(180 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(225 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(270 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(315 12 12)" /></g></svg></button>
-            </div>
+            <h1 class="combo" id="combo-name"></h1>
+            <button id="btn-yard-settings" class="btn btn-small btn-icon" data-i18n-label="settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><mask id="gear-hole-yard"><rect width="24" height="24" fill="#fff" /><circle cx="12" cy="12" r="3.4" fill="#000" /></mask></defs><g fill="currentColor" mask="url(#gear-hole-yard)"><circle cx="12" cy="12" r="7.6" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(0 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(45 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(90 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(135 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(180 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(225 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(270 12 12)" /><rect x="9.7" y="0.8" width="4.6" height="5" rx="1.2" transform="rotate(315 12 12)" /></g></svg></button>
           </header>
-          <div class="yard-left">
-            <div class="stage" id="stage">
-              <canvas id="preview"></canvas>
-              <h2 class="combo" id="combo-name">The Plain Dinghy</h2>
-              <p class="try-hint touch-hide"><span data-i18n="tryPress">Press</span> <kbd>O</kbd> <span data-i18n="tryOr">or</span> <kbd>P</kbd> <span data-i18n="tryRest">to take your attachments for a spin</span></p>
+          <aside class="picker" id="picker">
+            <button class="picker-close" id="btn-picker-close" data-i18n-label="done" aria-label="Done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
+            <div class="tiles" id="tiles"></div>
+            <div class="picker-info">
+              <h2 id="picker-name"></h2>
+              <p id="picker-blurb"></p>
+              <div class="stats" id="stats"></div>
             </div>
+          </aside>
+          <footer class="yard-bar" id="yard-bar">
             <div class="identity">
-              <label class="field">
-                <span data-i18n="boatName">Boat name</span>
-                <input id="boat-name" maxlength="16" autocomplete="off" spellcheck="false" />
+              <label class="name-tag">
+                <input id="boat-name" maxlength="16" autocomplete="off" spellcheck="false" data-i18n-label="boatName" aria-label="Boat name" />
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z" /></svg>
               </label>
               <div class="swatches" id="swatches" role="group" data-i18n-label="paint" aria-label="Paint"></div>
             </div>
-            <div class="stats-card">
-              <h3 class="card-label" data-i18n="stats">Stats</h3>
-              <div class="stats" id="stats"></div>
-            </div>
-          </div>
-          <div class="yard-right">
-            <div class="tray-col">
-              <div class="tabs" id="tabs" role="tablist"></div>
-              <aside class="tray">
-                <div class="item-groups" id="item-groups"></div>
-                <div class="slots" id="slots"></div>
-              </aside>
-              <div class="tray-scroll" id="tray-scroll" hidden><div class="tray-thumb"></div></div>
-            </div>
-            <button id="btn-start" class="btn btn-big btn-launch">Start race</button>
-          </div>
+            <div class="slots" id="slots"></div>
+            <button id="btn-start" class="btn btn-big btn-launch" data-i18n="next">Next</button>
+          </footer>
         </div>
       </section>
 

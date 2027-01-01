@@ -27,17 +27,21 @@ await page.click('#btn-settings-close');
 await page.click('#btn-play');
 await wait(1600);
 await page.screenshot({ path: 'tools/shots/screen-shipyard.png' });
-const pick = async (ids) => {
-  await page.evaluate(() => {
-    for (const t of document.querySelectorAll('.tile[aria-pressed="true"]')) t.click();
-  });
-  for (const id of ids) await page.evaluate((id) => document.querySelector(`.tile[data-id="${id}"]`).click(), id);
-  return page.evaluate(() => window.__bb.setup.items.join(','));
-};
-check('jet pack goes in the back', (await pick(['jetpack', 'laser'])) === 'laser,jetpack');
-check('grappling hook goes in the front', (await pick(['laser', 'grapple'])) === 'grapple,laser');
-check('two locked items keep their slots', (await pick(['jetpack', 'grapple'])) === 'grapple,jetpack');
-check('free items can swap', (await pick(['spikes', 'saw'])) === 'spikes,saw' && (await page.evaluate(() => !!document.querySelector('.slot-swap'))));
+check('one button leads on from a ready boat', await page.evaluate(() =>
+  !document.getElementById('btn-start').disabled && getComputedStyle(document.getElementById('picker')).visibility === 'hidden'));
+const pick = (slot, id) => page.evaluate((slot, id) => {
+  const card = document.querySelector(`.slot-card[data-slot="${slot}"]`);
+  if (card.getAttribute('aria-expanded') !== 'true') card.click();
+  document.querySelector(`.tile[data-id="${id}"]`)?.click();
+  return window.__bb.setup.items.join(',');
+}, slot, id);
+check('a pick replaces what was in the slot', (await pick(0, 'laser')) === 'laser,jetpack');
+check('jet pack is not offered in the front', (await pick(0, 'jetpack')) === 'laser,jetpack');
+check('an item that cannot trade places stays put', (await pick(1, 'laser')) === 'laser,jetpack');
+check('back slot takes a new item', (await pick(1, 'saw')) === 'laser,saw');
+check('picking the other slot\'s item swaps them', (await pick(0, 'saw')) === 'saw,laser');
+await page.keyboard.press('Escape');
+check('escape closes the picker', await page.evaluate(() => !document.getElementById('picker').classList.contains('on')));
 await page.click('#btn-start');
 await wait(1600);
 await page.screenshot({ path: 'tools/shots/screen-courses.png' });
