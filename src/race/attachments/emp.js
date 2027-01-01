@@ -26,6 +26,9 @@ export const methods = {
           if (!module) continue;
           this.fx.arcTo(() => this.empOrigin(p.owner), () => (o.alive ? module.localToWorld(new THREE.Vector3(0, 0.9, 0)) : null));
         }
+        const source = [...p.jolted].filter((b) => b !== o && b.alive).sort((a, b) => a.pos.distanceTo(o.pos) - b.pos.distanceTo(o.pos))[0];
+        const jumps = source && source.pos.distanceTo(o.pos) < p.owner.pos.distanceTo(o.pos);
+        this.fx.current(() => (jumps ? (source.alive ? source.center() : null) : this.empOrigin(p.owner)), () => (o.alive ? o.center() : null));
         this.sfx.play('zap', o.pos);
         o.stun = Math.max(o.stun, 1.1);
         o.disabled = Math.max(o.disabled, 1.6);
@@ -74,10 +77,9 @@ export const actions = {
   emp(b) {
     this.pulses.push({ owner: b, age: 0, life: 0.5, radius: 26, jolted: new Set() });
     this.fx.followRing(b.pos, 0x5ff4ff, 26, 0.7);
-    this.fx.followRing(b.pos, 0xffffff, 18, 0.55);
-    this.fx.shell(b.pos, 0x5ff4ff, 26, 0.7);
     const c = b.center();
     for (let i = 0; i < 3; i++) this.fx.sparkBurst(c.x, c.y, c.z, 0x5ff4ff, 8);
+    this.fx.surge(() => this.empOrigin(b), 26);
     this.sfx.play('emp', b.pos);
   },
 };

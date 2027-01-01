@@ -218,7 +218,7 @@ const BOLT_FRAG = /* glsl */ `
     float core = 1.0 - smoothstep(0.18, 0.32, d);
     float glow = 1.0 - smoothstep(0.3, 1.0, d);
     vec3 color = mix(vColor, vec3(1.0), core);
-    float a = max(core, glow * glow * 0.75) * vAlpha;
+    float a = max(core, glow * 0.85) * vAlpha;
     if (a < 0.01) discard;
     gl_FragColor = vec4(color, a);
     #include <colorspace_fragment>
@@ -251,6 +251,27 @@ function arcPoints(a, b) {
     points.push(p);
   }
   return points;
+}
+
+const VEIN_STEP = 1.3;
+const SURGE_TICK = 0.04;
+const SURGE_COLORS = [0x1f5bff, 0x2f9dff, 0x6a4dff];
+
+function growVein(angle, start, x, z, reach, branches) {
+  const r = Math.random;
+  const points = [];
+  const veins = [points];
+  for (let d = start; d <= reach; d += VEIN_STEP) {
+    points.push({ x, z, d });
+    const heading = angle + (r() - 0.5) * 1.5;
+    x += Math.cos(heading) * VEIN_STEP;
+    z += Math.sin(heading) * VEIN_STEP;
+    if (branches && d > 2 && r() < 0.22) {
+      branches--;
+      veins.push(...growVein(angle + (r() < 0.5 ? -1 : 1) * (0.5 + r() * 0.5), d, x, z, Math.min(reach, d + 3 + r() * reach * 0.35), 0));
+    }
+  }
+  return veins;
 }
 
 class Lightning {
@@ -495,9 +516,9 @@ export class Effects {
     this.camera = null;
     this.timers = [];
     this.clock = 0;
-    this.shells = new Transient(scene, new THREE.SphereGeometry(1, 32, 20), 6, true);
     this.casings = new CasingPool(scene, 240);
     this.decals = new Decals(scene);
+    this.surface = surface;
     this.casings.surface = surface;
   }
 
@@ -525,7 +546,6 @@ export class Effects {
       this.timers = this.timers.filter((t) => t.at > this.clock);
       for (const t of due) t.fn();
     }
-    this.shells.update(dt);
     this.casings.update(dt, (p) => this.puffs.emit(p.x, p.y + 0.1, p.z, 0, 1.5, 0, 0.14, 0.35, 0xffffff, 6, 1, 1));
   }
 
@@ -703,15 +723,6 @@ export class Effects {
     });
   }
 
-  shell(target, color, radius, life) {
-    this.shells.take(color, life, (mesh, k) => {
-      const s = radius * (1 - (1 - k) * (1 - k) * (1 - k));
-      mesh.position.set(target.x, target.y, target.z);
-      mesh.scale.set(s, s * 0.45, s);
-      mesh.material.opacity = 0.45 * (1 - k);
-    });
-  }
-
   flameSpray(origin, dir, carry) {
     const r = Math.random;
     for (let i = 0; i < 9; i++) {
@@ -753,7 +764,7 @@ export class Effects {
     return true;
   }
 
-  orbArc(center, radius, reach) {
+  orbArc(center, radius, reach, width = 0.12) {
     const r = Math.random;
     const unit = () => new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
     const from = unit();
@@ -768,7 +779,7 @@ export class Effects {
       if (k > 0 && k < steps) p.add(unit().multiplyScalar(0.06));
       points.push(p);
     }
-    this.lightning.add(points, 0x3fa0ff, 0.12, 0.06);
+    this.lightning.add(points, 0x3fa0ff, width, 0.06);
   }
 
   bolt(from, to, color = 0x2f7dff, width = 0.18, life = 0.12, fork = true) {
@@ -816,6 +827,79 @@ export class Effects {
         if (!a || !b) return;
         this.lightning.add(arcPoints(a, b), color, width * (k === 0 ? 1.3 : 1), 0.07);
         if (k === 0) this.sparkBurst(b.x, b.y, b.z, 0x9ff8ff, 10);
+      });
+    }
+  }
+
+  skin(x, z, height) {
+    const water = this.surface(x, z, this.clock);
+    return Math.abs(water - height) < 5 ? water + 0.3 : height - 1;
+  }
+
+  surge(origin, radius, life = 0.75) {
+    const at = origin();
+    if (!at) return;
+    const r = Math.random;
+    const count = 11;
+    const veins = Array.from({ length: count }, (_, i) => growVein(((i + r() * 0.7) / count) * Math.PI * 2, 0, 0, 0, radius, 3)).flat();
+    for (let time = 0; time < life; time += SURGE_TICK) {
+      this.later(time, () => {
+        const t = time / life;
+        const head = radius * (1 - (1 - t) ** 2.4) + 2;
+        const tail = radius * Math.max(0, (t - 0.35) / 0.65) ** 1.5;
+        veins.forEach((vein, i) => {
+          const lit = vein.filter((p) => p.d >= tail && p.d <= head);
+          if (lit.length < 2 || r() < 0.12) return;
+          const points = lit.map((p) => {
+            const x = at.x + p.x + (r() - 0.5) * 0.7;
+            const z = at.z + p.z + (r() - 0.5) * 0.7;
+            return new THREE.Vector3(x, this.skin(x, z, at.y) + r() * 0.25, z);
+          });
+          this.lightning.add(points, SURGE_COLORS[i % SURGE_COLORS.length], 0.7 * (1 - t * 0.4), 0.08);
+          const tip = points.at(-1);
+          if (r() < 0.16) this.sparkBurst(tip.x, tip.y, tip.z, 0x9ff8ff, 2);
+        });
+        if (t > 0.5) return;
+        const orb = origin();
+        if (!orb) return;
+        for (let k = 0; k < 2; k++) {
+          const a = r() * Math.PI * 2;
+          const reach = 2.5 + r() * 3.5;
+          const x = orb.x + Math.cos(a) * reach;
+          const z = orb.z + Math.sin(a) * reach;
+          this.strike(orb, new THREE.Vector3(x, this.skin(x, z, orb.y), z), 0x1f5bff, 0.2, 0.07, false);
+        }
+      });
+    }
+  }
+
+  current(from, to, life = 0.6) {
+    const r = Math.random;
+    for (let time = 0; time < life; time += SURGE_TICK) {
+      this.later(time, () => {
+        const a = from();
+        const b = to();
+        if (!a || !b) return;
+        const span = Math.hypot(b.x - a.x, b.z - a.z);
+        const steps = Math.max(4, Math.min(26, Math.round(span / 1.1)));
+        const head = Math.min(1, (time + SURGE_TICK) / 0.16);
+        for (const sway of [1, -1]) {
+          const bend = sway * (0.6 + r() * 1.6);
+          const points = [a.clone()];
+          for (let i = 1; i < steps && i / steps <= head; i++) {
+            const t = i / steps;
+            const side = (Math.sin(t * Math.PI) * bend + (r() - 0.5) * 1.3) / (span || 1);
+            const x = a.x + (b.x - a.x) * t - (b.z - a.z) * side;
+            const z = a.z + (b.z - a.z) * t + (b.x - a.x) * side;
+            points.push(new THREE.Vector3(x, this.skin(x, z, a.y + (b.y - a.y) * t) + r() * 0.2, z));
+          }
+          if (head === 1) points.push(b.clone());
+          if (points.length > 1) this.lightning.add(points, sway > 0 ? 0x1f5bff : 0x2f9dff, sway > 0 ? 0.55 : 0.34, 0.07);
+        }
+        if (head < 1) return;
+        this.orbArc(b, 1.7, 0.5, 0.3);
+        this.orbArc(b, 2.3, 0.3, 0.22);
+        if (r() < 0.35) this.sparkBurst(b.x, b.y, b.z, 0x9ff8ff, 4);
       });
     }
   }

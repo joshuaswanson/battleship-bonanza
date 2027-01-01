@@ -133,7 +133,7 @@ export class Recorder {
     this.emitCount = 0;
     this.full = false;
     this.pools = [fx.puffs, fx.sparks, fx.soot, fx.fire, fx.fireMid, fx.fireCore, fx.casings].map((pool) => [pool, 'emit']);
-    this.pools.push([fx.rings, 'take'], [fx.beams, 'take'], [fx.shells, 'take'], [fx.lightning, 'add'], [fx.decals, 'stamp']);
+    this.pools.push([fx.rings, 'take'], [fx.beams, 'take'], [fx.lightning, 'add'], [fx.decals, 'stamp']);
     if (race.chopper) this.pools.push([race.chopper, 'chop']);
     if (race.tireMarks) this.pools.push([race.tireMarks, 'quad']);
     this.pools.forEach(([pool, name], id) => {

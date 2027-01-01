@@ -6,7 +6,7 @@ import { HOLD_IDS } from './race/shared.js';
 
 export const NET_RATE = 1 / 20;
 const DELAY = 0.12;
-const FX_METHODS = ['splash', 'explosion', 'sparkBurst', 'grind', 'mist', 'smoke', 'flame', 'blaze', 'ember', 'column', 'blackSmoke', 'bubbles', 'ring', 'followRing', 'shell', 'flameSpray', 'impact', 'scorch', 'droplet', 'spray', 'casing', 'bolt', 'arcTo', 'beam', 'orbArc', 'wake'];
+const FX_METHODS = ['splash', 'explosion', 'sparkBurst', 'grind', 'mist', 'smoke', 'flame', 'blaze', 'ember', 'column', 'blackSmoke', 'bubbles', 'ring', 'followRing', 'flameSpray', 'impact', 'scorch', 'droplet', 'spray', 'casing', 'bolt', 'arcTo', 'beam', 'orbArc', 'wake', 'surge', 'current'];
 const FX_POOLS = ['puffs', 'sparks', 'soot', 'fire', 'fireMid', 'fireCore'];
 const MUTED = ['whitecaps', 'boatTrail'];
 const BOAT_REST = 9;
@@ -32,8 +32,9 @@ function packArg(v) {
 
 function unpackArgs(name, args) {
   const out = args.map((a) => (Array.isArray(a) ? new THREE.Vector3(unpack(a[0]), unpack(a[1]), unpack(a[2])) : typeof a === 'number' ? unpack(a) : a ?? undefined));
-  if (name === 'arcTo') {
-    for (const i of [0, 1]) {
+  const ends = { arcTo: [0, 1], current: [0, 1], surge: [0] }[name];
+  if (ends) {
+    for (const i of ends) {
       const p = out[i];
       out[i] = () => p;
     }
