@@ -6,7 +6,8 @@ import { Batcher, cullChunks, slicer, COLORS, mat, ROCK, SPHERE, addPalm, trunkG
 import { riverSurface, buildFalls } from './jungle.js';
 import { createWater } from './water.js';
 import { BASE_COLORS, BRIDGES, buildBase } from './volcanoBase.js';
-import { groundMesh, noise, seaStrip, smooth } from './mapKit.js';
+import { noise, seaStrip, smooth } from './mapKit.js';
+import { EXACT_NOISE, canyonRock, volcanicGround } from './volcanoGround.js';
 
 const SKY = 0xbfe6f0;
 const RIM = 92;
@@ -37,6 +38,9 @@ const PALETTE = {
   ...BASE_COLORS,
   basalt: 0x25232a,
   basaltLight: 0x3a373e,
+  column: 0x57515b,
+  columnLight: 0x77707a,
+  columnDark: 0x403b46,
   ashCloud: 0x3c383c,
   ash: 0x7f7670,
   concrete: 0xb6b8ba,
@@ -54,6 +58,7 @@ const PALETTE = {
   fronds: 0x5e9e26,
   coconut: 0x7a5230,
 };
+const COLUMN = new THREE.CylinderGeometry(1, 1, 1, 6).translate(0, 0.5, 0);
 const SPIRE = new THREE.ConeGeometry(1, 1, 6, 4).translate(0, 0.5, 0).toNonIndexed();
 const spirePoints = SPIRE.attributes.position;
 for (let k = 0; k < spirePoints.count; k++) {
@@ -185,18 +190,7 @@ const LAVA_FRAG = /* glsl */ `
   varying vec3 vWorld;
   varying vec3 vFlow;
   varying vec2 vPlate;
-  float hash(vec2 p) {
-    uvec2 q = uvec2(ivec2(floor(p + 0.5))) * uvec2(1597334677u, 3812015801u);
-    uint n = (q.x ^ q.y) * 1597334677u;
-    n = (n ^ (n >> 15)) * 2246822519u;
-    return float(n >> 8) / 16777216.0;
-  }
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
+  ${EXACT_NOISE}
   float fbm(vec2 p) { return noise(p) * 0.5 + noise(p * 2.1 + 3.0) * 0.3 + noise(p * 4.3 + 7.0) * 0.2; }
   vec3 cells(vec2 p, float t) {
     vec2 i = floor(p);
@@ -364,11 +358,6 @@ function disc(x, z, radius, y, material) {
   return mesh;
 }
 
-const ROCK_BANDS = [0x141216, 0x1e1b20, 0x100f13, 0x26222a, 0x18161a, 0x211e24].map((c) => new THREE.Color(c));
-const LEDGE_ASH = new THREE.Color(0x35323a);
-const LEDGE_CINDER = new THREE.Color(0x26232a);
-const LIT_ROCK = new THREE.Color(0x6e1e0c);
-const HOT_ROCK = new THREE.Color(0xff7a22);
 const STRATUM = 11;
 const CLIFF_STEP = 8;
 const CLIFF_SECTION = CLIFF_STEP * 52;
@@ -422,31 +411,13 @@ function cliffGrid(surface, track, height, side, from, to) {
   return grid;
 }
 
-function cliffMesh(grid, side) {
+function cliffMesh(grid, side, material) {
   const pos = [];
-  const col = [];
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const tint = new THREE.Color();
-  const face = (p, q, r) => {
-    a.set(p[0], p[1], p[2]);
-    b.set(q[0], q[1], q[2]);
-    c.set(r[0], r[1], r[2]);
-    n.subVectors(b, a).cross(c.clone().sub(a)).normalize();
-    if (n.y < -0.98) n.negate();
-    const y = (p[1] + q[1] + r[1]) / 3;
-    const mid = (p[3] + q[3] + r[3]) / 3;
-    const band = Math.floor(strata(mid, side, y));
-    tint.copy(ROCK_BANDS[((band % 6) + 6) % 6]);
-    tint.multiplyScalar(0.92 + 0.18 * noise(mid * 7, y * 7));
-    if (n.y > 0.8 && y > 4) tint.copy(noise(a.x * 4, a.z * 4) > 0.5 ? LEDGE_ASH : LEDGE_CINDER);
-    tint.lerp(LIT_ROCK, 0.75 * (1 - smooth(1, 20, y)) ** 2);
-    if (y < 4) tint.lerp(HOT_ROCK, 1 - smooth(0.5, 4, y));
-    for (const v of [a, b, c]) {
-      pos.push(v.x, v.y, v.z);
-      col.push(tint.r, tint.g, tint.b);
+  const along = [];
+  const face = (...corners) => {
+    for (const [x, y, z, s] of corners) {
+      pos.push(x, y, z);
+      along.push(s);
     }
   };
   for (let i = 0; i < grid.length - 1; i++) {
@@ -466,9 +437,9 @@ function cliffMesh(grid, side) {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1));
   g.computeVertexNormals();
-  return new THREE.Mesh(g, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
+  return new THREE.Mesh(g, material);
 }
 
 function cliffVeins(grid, track, side, rand, material) {
@@ -691,16 +662,56 @@ function spires(batch, x, y, z, rand, scale) {
   }
 }
 
+function basaltStack(batch, x, y, z, rand) {
+  const count = 4 + Math.floor(rand() * 5);
+  for (let k = 0; k < count; k++) {
+    const a = k * 2.4 + rand() * 0.4;
+    const out = k ? 1.5 * Math.sqrt(k) : 0;
+    const r = 0.95 + rand() * 0.25;
+    const h = (6.5 - k * 0.55) * (0.7 + rand() * 0.5);
+    batch.add(['column', 'columnLight', 'columnDark'][Math.floor(rand() * 3)], COLUMN, mat(x + Math.cos(a) * out, y - 2, z + Math.sin(a) * out, r, h, r, 0, rand() * 0.3, 0));
+  }
+}
+
+function dressBanks(batch, track, surface, height, launch, blocked, rand) {
+  const clear = (s) => track.river.drops.every((d) => Math.abs(d.s - s) > 26) && BRIDGES.every((u) => Math.abs(u * launch - s) > 16);
+  for (const side of [-1, 1]) {
+    for (let s = 24; s < launch - 24; s += 7 + rand() * 6) {
+      if (!clear(s)) continue;
+      const place = (out) => {
+        const i = track.wrap(Math.round(s / track.spacing));
+        const p = pointAt(track, s, side * (track.hw[i] + out));
+        const { edge } = surface.sample(p.x, p.z);
+        return edge > out - 2 && !blocked(p.x, p.z) ? { ...p, i, y: height(p.x, p.z) } : null;
+      };
+      const roll = rand();
+      const toe = place(roll < 0.3 ? 5.5 : 1.8);
+      if (toe && roll < 0.3) basaltStack(batch, toe.x, toe.y, toe.z, rand);
+      else if (toe && roll < 0.62 && toe.y < track.level(s) + 1.5) {
+        for (let k = 0; k < 2; k++) {
+          const r = 0.8 + rand() * 0.9;
+          batch.add(k ? 'column' : 'columnLight', ROCK, mat(toe.x + track.tx[toe.i] * k * 2.2, toe.y + r * 0.2, toe.z + track.tz[toe.i] * k * 2.2, r, r * 0.8, r, rand() * 3, rand() * 6, rand() * 3));
+        }
+      }
+      const brow = place(10 + rand() * 7);
+      if (brow && rand() < 0.8) jungleClump(batch, brow.x, brow.y - 0.4, brow.z, rand, 2.2 + rand() * 2.4);
+      const crown = place(16 + rand() * 16);
+      if (crown && rand() < 0.34) addPalm(batch, crown.x, crown.y - 0.4, crown.z, rand, { height: 8 + rand() * 7, lean: 0.15 + rand() * 0.35, dir: rand() * 6.3 });
+    }
+  }
+}
+
 async function buildCanyon(surface, batch, canyon, group, track, height, rand, tick, lavaFlow) {
   const { start, end } = track.river.flight;
   const dry = (p) => {
     const { edge, s } = surface.sample(p.x, p.z);
     return track.formAt(s) ? p : edge > 16 ? p : null;
   };
+  const rock = canyonRock();
   for (const side of [-1, 1]) {
     for (let s = start; s < end; s += CLIFF_SECTION) {
       const grid = cliffGrid(surface, track, height, side, s, Math.min(end, s + CLIFF_SECTION));
-      group.add(cliffMesh(grid, side));
+      group.add(cliffMesh(grid, side, rock));
       group.add(cliffVeins(grid, track, side, rand, lavaFlow));
       await tick();
     }
@@ -893,25 +904,22 @@ export async function createVolcano(group, track, fx) {
   const scorched = (x, z) => Math.max(burnt(x, z), canyonBurn(x, z));
   const charring = (x, z) => Math.max(burns.blended(x, z), canyonBurn(x, z));
 
-  const sand = new THREE.Color(0x2c2a2e);
-  const mossy = new THREE.Color(0x3c7a1c);
-  const green = new THREE.Color();
-  const grass = new THREE.Color(0x5e9e26);
-  const dark = new THREE.Color(PALETTE.basalt);
-  const pale = new THREE.Color(PALETTE.basaltLight);
-  const ember = new THREE.Color(0xb8340f);
-  group.add(await groundMesh({ bounds }, height, (x, y, z, n, out) => {
+  const wild = (x, y, z) => {
     const r = Math.hypot(x, z);
-    const steep = 1 - n.y;
-    if (y < 3.6) out.copy(sand);
-    else {
-      const meadow = smooth(228, 268, r + 24 * (noise(x * 3, z * 3) - 0.5)) * (1 - smooth(88, 108, y));
-      green.copy(grass).lerp(mossy, noise(x * 3, z * 3) > 0.55 ? 0.6 : 0);
-      out.copy(noise(x * 2, z * 2) > (steep > 0.62 ? 0.5 : 0.52) ? dark : pale).lerp(green, meadow);
-    }
-    if (y >= 3.6) out.lerp(noise(x * 2, z * 2) > 0.5 ? dark : pale, smooth(0.15, 0.6, charring(x, z) + 0.3 * (noise(x * 4, z * 4) - 0.5)));
-    if (r > 66 && r < 108) out.lerp(ember, (1 - smooth(80, 108, r)) * 0.6);
-  }, tick, 6));
+    return smooth(228, 268, r + 24 * (noise(x * 3, z * 3) - 0.5)) * (1 - smooth(88, 108, y));
+  };
+  const alongBank = (x, z) => {
+    const { edge, s } = surface.sample(x, z);
+    return edge > -14 && edge < 30 && (!track.formAt(s) || track.ahead(launch, s) < 90 || track.ahead(s, lip) < 90);
+  };
+  group.add(await volcanicGround(bounds, height, alongBank, (x, y, z, out) => {
+    const r = Math.hypot(x, z);
+    const { edge, s, level } = surface.sample(x, z);
+    const scorch = charring(x, z);
+    out[0] = Math.max(scorch, y < 3.6 ? 0 : 1 - wild(x, y, z));
+    out[1] = Math.max(smooth(0.75, 1, burns.blended(x, z)), 1 - smooth(90, 112, r));
+    out[2] = edge < 40 && !track.formAt(s) ? y - level : y;
+  }, tick));
   await tick();
 
   const water = seaStrip(track, Math.round((lip - 2) / track.spacing), Math.round((launch + LAVA_START + 8) / track.spacing) + track.N, WATER);
@@ -995,6 +1003,8 @@ export async function createVolcano(group, track, fx) {
       blobs.push({ x: p.x, z: p.z, rx: r * 0.9, rz: r * 0.9, rot: 0, top: level + r * 0.6, launch: true });
     }
   }
+  dressBanks(batch, track, surface, height, launch, (x, z) => occupied(x, z) || burnt(x, z) > 0.05, mulberry32(4117));
+  await tick();
   await buildCanyon(surface, batch, canyon, group, track, height, rand, tick, streamMat);
   group.add(canyonLava(track, streamMat));
   const scenery = new THREE.Group();
