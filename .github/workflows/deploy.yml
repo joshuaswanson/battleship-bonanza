@@ -25,7 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Check translations, course clearance and turns after transformations
-        run: node tools/checks/all.mjs i18n,clearline,afterturn
+        run: node tools/checks/all.mjs i18n,clearline,afterturn,bay
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

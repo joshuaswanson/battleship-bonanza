@@ -21,10 +21,76 @@ export function isWater(x, z) {
   return !surface || surface.sample(x, z).amp > 0;
 }
 
+// Bake distance to shore and projected cliff shade once on the sea grid.
+function shadeLagoon(mesh, shores, size, segments) {
+  const stride = segments + 1;
+  const data = new Float32Array(stride * stride * 2);
+  const step = size / segments;
+  for (const { x, z, rx, rz, top = 24 } of shores) {
+    const radius = (rx + rz) * 0.43;
+    const cast = Math.min(34, top * 0.38);
+    const reach = Math.ceil((radius + cast + 26) / step);
+    const cx = Math.round(x / step + segments / 2);
+    const cz = Math.round((z - mesh.position.z) / step + segments / 2);
+    for (let j = Math.max(0, cz - reach); j <= Math.min(segments, cz + reach); j++) {
+      for (let i = Math.max(0, cx - reach); i <= Math.min(segments, cx + reach); i++) {
+        const dx = i * step - size / 2 - x;
+        const dz = j * step - size / 2 - z + mesh.position.z;
+        const d = Math.hypot(dx, dz) - radius;
+        const t = THREE.MathUtils.clamp(-0.83 * dx - 0.55 * dz, 0, cast);
+        const shadow = Math.hypot(dx + 0.83 * t, dz + 0.55 * t) - radius * 0.82;
+        const k = 2 * (j * stride + i);
+        data[k] = Math.max(data[k], 0.78 - d / 30);
+        data[k + 1] = Math.max(data[k + 1], 1 - THREE.MathUtils.smoothstep(shadow, -3, 5));
+      }
+    }
+  }
+  mesh.geometry.setAttribute('aCoast', new THREE.BufferAttribute(data, 2));
+}
+
+const NOISE = /* glsl */ `
+    float fHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float fNoise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), u.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), u.x), u.y);
+    }
+`;
+
+const LAGOON_TINT = /* glsl */ `
+  vec3 lagoonColor(vec3 world, float h, vec3 normal, vec3 sun, vec2 coast) {
+    vec2 p = world.xz;
+    float swell = fNoise(p * 0.042 + uTime * vec2(0.06, -0.035));
+    float chop = fNoise(p * vec2(0.29, 0.52) + vec2(uTime * 0.34, swell * 3.0));
+    float surf = coast.x + 0.12 * (chop - 0.5) + 0.035 * sin(uTime * 2.2 + swell * 14.0);
+    vec3 color = mix(vec3(0.006, 0.18, 0.47), vec3(0.012, 0.64, 0.72), smoothstep(0.12, 0.94, h * 0.56 + swell * 0.44));
+    color = mix(color, vec3(0.06, 0.86, 0.65), smoothstep(0.02, 0.74, surf) * 0.84);
+    color *= mix(vec3(1.0), vec3(0.27, 0.49, 0.63), coast.y);
+    vec3 viewDir = normalize(cameraPosition - world);
+    vec3 sparkle = normalize(normal + vec3(chop - 0.5, 0.0, swell - 0.5) * 0.8);
+    color += vec3(1.0, 0.95, 0.72) * pow(max(dot(reflect(-viewDir, sparkle), sun), 0.0), 70.0);
+    float glint = smoothstep(0.83, 0.91, chop + 0.18 * (h - 0.5));
+    float lace = smoothstep(0.73, 0.81, surf + 0.065 * (chop - 0.5)) + 0.58 * (1.0 - smoothstep(0.008, 0.026, abs(surf - 0.59))) * chop;
+    color = mix(color, vec3(0.905, 0.965, 1.0), clamp(lace + glint * 0.44, 0.0, 0.94));
+    float grazing = 1.0 - clamp(normalize(cameraPosition - world).y, 0.0, 1.0);
+    color = mix(color, vec3(0.49, 0.86, 1.0), pow(grazing, 8.0) * 0.32);
+    return color;
+  }
+`;
+
+export const LAGOON_GLSL = NOISE + LAGOON_TINT;
+
 const VERT = /* glsl */ `
+  #ifdef LAGOON
+    varying vec2 vCoast;
+  #endif
   uniform float uTime;
   uniform float uAmp;
   varying vec3 vWorld;
+  #ifdef LAGOON
+    attribute vec2 aCoast;
+  #endif
   varying float vHeight;
   varying vec3 vNormalW;
   #ifdef USE_SHADE
@@ -71,6 +137,9 @@ const VERT = /* glsl */ `
       h += chop * (0.12 + aFoam * uRapids) * (1.0 - aFlow.y * aFlow.y * 0.6);
     #endif
     world.y += h;
+    #ifdef LAGOON
+      vCoast = aCoast;
+    #endif
     vHeight = h;
     vWorld = world.xyz;
     vNormalW = normalize(vec3(-dx, 1.0, -dz));
@@ -81,6 +150,9 @@ const VERT = /* glsl */ `
 `;
 
 const FRAG = /* glsl */ `
+  #ifdef LAGOON
+    varying vec2 vCoast;
+  #endif
   uniform float uTime;
   uniform float uAmp;
   uniform vec3 uHole;
@@ -100,14 +172,10 @@ const FRAG = /* glsl */ `
     varying float vFoam;
     uniform float uFlowSpeed;
   #endif
-  #if defined(USE_FLOW) || defined(SCATTER)
-    float fHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float fNoise(vec2 p) {
-      vec2 i = floor(p);
-      vec2 f = fract(p);
-      vec2 u = f * f * (3.0 - 2.0 * f);
-      return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), u.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), u.x), u.y);
-    }
+  #if defined(USE_FLOW) || defined(SCATTER) || defined(LAGOON)
+${NOISE}  #endif
+  #ifdef LAGOON
+${LAGOON_TINT}
   #endif
   #include <common>
   #include <fog_pars_fragment>
@@ -117,7 +185,7 @@ const FRAG = /* glsl */ `
     float h = clamp(vHeight / max(uAmp, 0.01) * 0.5 + 0.5, 0.0, 1.0);
     vec3 color = mix(uDeep, uShallow, smoothstep(0.25, 0.85, h));
 
-    #ifndef SCATTER
+    #if !defined(SCATTER) && !defined(LAGOON)
       float light = dot(normalize(vNormalW), normalize(uSunDir));
       color *= mix(0.9, 1.06, step(0.62, light));
     #endif
@@ -139,6 +207,8 @@ const FRAG = /* glsl */ `
       color = mix(uDeep, uShallow, smoothstep(0.32, 0.68, tone));
       float caps = fNoise(p + vec2(uTime * 0.14, uTime * 0.09)) * 0.55 + fNoise(q - vec2(uTime * 0.2, -uTime * 0.11)) * 0.45;
       color = mix(color, uFoam, smoothstep(0.69, 0.74, caps) * 0.5);
+    #elif defined(LAGOON)
+      color = lagoonColor(vWorld, h, vNormalW, normalize(uSunDir), vCoast);
     #else
       vec2 p = vWorld.xz * 0.11;
       float warpA = sin(p.y * 1.7 + uTime * 0.9) * 1.4;
@@ -146,7 +216,7 @@ const FRAG = /* glsl */ `
       float ripple = sin(p.x * 2.6 + warpA + uTime * 0.6) * sin(p.y * 2.6 + warpB - uTime * 0.5);
       color = mix(color, uFoam, smoothstep(0.8, 0.86, ripple) * 0.45);
     #endif
-    #ifndef SCATTER
+    #if !defined(SCATTER) && !defined(LAGOON)
       color = mix(color, uFoam, smoothstep(0.9, 0.96, h) * 0.7);
     #endif
 
@@ -160,9 +230,9 @@ const FRAG = /* glsl */ `
   }
 `;
 
-export const SEA = { deep: 0x0f8fb8, shallow: 0x35d6e0 };
+const SEA = { deep: 0x0f8fb8, shallow: 0x35d6e0 };
 
-export function createWater({ size = 1800, segments = 240, geometry = null, flat = false, amp = 1, deep = SEA.deep, shallow = SEA.shallow, foam = 0xf4fbff, flowSpeed = 0.35, rapids = 0, hole = null, holeFade = 0, scatter = false } = {}) {
+export function createWater({ size = 1800, segments = 240, geometry = null, flat = false, amp = 1, deep = SEA.deep, shallow = SEA.shallow, foam = 0xf4fbff, flowSpeed = 0.35, rapids = 0, hole = null, holeFade = 0, lagoon = false, scatter = false } = {}) {
   geometry ??= new THREE.PlaneGeometry(size, size, segments, segments);
   if (!flat) geometry.rotateX(-Math.PI / 2);
   const material = new THREE.ShaderMaterial({
@@ -183,7 +253,7 @@ export function createWater({ size = 1800, segments = 240, geometry = null, flat
     ]),
     vertexShader: VERT,
     fragmentShader: FRAG,
-    defines: { ...(scatter ? { SCATTER: '' } : {}), ...(geometry.hasAttribute('aShade') ? { USE_SHADE: '' } : {}), ...(geometry.hasAttribute('aFlow') ? { USE_FLOW: '' } : {}) },
+    defines: { ...(lagoon ? { LAGOON: '' } : {}), ...(scatter ? { SCATTER: '' } : {}), ...(geometry.hasAttribute('aShade') ? { USE_SHADE: '' } : {}), ...(geometry.hasAttribute('aFlow') ? { USE_FLOW: '' } : {}) },
     fog: true,
     transparent: holeFade > 0,
   });
@@ -191,6 +261,7 @@ export function createWater({ size = 1800, segments = 240, geometry = null, flat
   mesh.frustumCulled = false;
   return {
     mesh,
+    setShores: (shores) => shadeLagoon(mesh, shores, size, segments),
     update(t) {
       material.uniforms.uTime.value = t;
     },

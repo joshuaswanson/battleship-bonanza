@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { toon, INK } from './toon.js';
-import { SEA } from './water.js';
+import { LAGOON_GLSL } from './water.js';
 import { BASE_SPEED } from './race/shared.js';
 
 export const HOLE_Y = 26;
@@ -14,12 +14,10 @@ const LAUNCH_RISE = 8;
 const FLUME_SPEED = 72;
 const FLUME_RADIUS = 7.5;
 const DARK = 0.92;
-const RIVER_BANK = 10;
 const EXIT_AIM = 150;
 const EXIT_SPAN = 100;
 const RIM_BAND = 16;
 const RIM_SEAM = 10;
-const RIVER_CHOP = 0.25;
 const DAWN = 18;
 
 export function funnelLevel(r, outer) {
@@ -54,10 +52,7 @@ function straightExit(track, from, faceAt) {
 
 export function whirlpoolSite(track, edgeAt, faceAt) {
   const spec = track.map.whirlpool;
-  const land = track.river?.land;
-  const lift = spec.lift ?? 0;
-  const riverFrom = land ? Math.ceil(land.lip / track.spacing) : 0;
-  const nearest = ([x, z], from = riverFrom) => {
+  const nearest = ([x, z], from = 0) => {
     let best = from;
     let bestD = Infinity;
     for (let i = from; i < track.N; i++) {
@@ -74,7 +69,7 @@ export function whirlpoolSite(track, edgeAt, faceAt) {
   let mouthIdx = entryIdx;
   while (track.pz[mouthIdx] > edgeAt(track.px[mouthIdx]) - 6) mouthIdx--;
   const cave = [];
-  for (let i = mouthIdx - 12; i <= entryIdx; i++) cave.push({ x: track.px[i], z: track.pz[i], half: track.hw[i] + 2, roofed: !lift && i <= caveEndIdx });
+  for (let i = mouthIdx - 12; i <= entryIdx; i++) cave.push({ x: track.px[i], z: track.pz[i], half: track.hw[i] + 2, roofed: i <= caveEndIdx });
   const guess = nearest(spec.hole, entryIdx);
   const heading = track.heading(guess);
   const dx = Math.sin(heading);
@@ -104,7 +99,6 @@ export function whirlpoolSite(track, edgeAt, faceAt) {
     entryIdx,
     caveEndIdx,
     holeIdx,
-    lift,
     mouthIdx,
     cave,
     entryS: track.sAt[entryIdx],
@@ -120,17 +114,12 @@ export function whirlpoolSite(track, edgeAt, faceAt) {
     sample(x, z, out) {
       const r = Math.hypot(x - center.x, z - center.z);
       if (r < radius + 3) {
-        out.level = lift + funnelLevel(r, radius + 2);
+        out.level = funnelLevel(r, radius + 2);
         out.amp = funnelAmp(r, radius);
         return out;
       }
       out.level = 0;
       out.amp = 1;
-      if (lift && z > edgeAt(x) + (this.sillBack ?? 0) - 2 && this.caveDistance(x, z) < RIVER_BANK) {
-        out.level = lift;
-        out.amp = RIVER_CHOP;
-        return out;
-      }
       if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) return out;
       if ((x - hx) * dx + (z - hz) * dz > -0.5) return out;
       let best = Infinity;
@@ -194,8 +183,6 @@ const FUNNEL_FRAG = /* glsl */ `
   uniform vec2 uCenterW;
   uniform float uRim;
   uniform float uSeam;
-  uniform vec3 uSeaDeep;
-  uniform vec3 uSeaShallow;
   varying vec2 vLocal;
   varying vec3 vWorld;
   varying float vDepth;
@@ -203,6 +190,7 @@ const FUNNEL_FRAG = /* glsl */ `
   varying vec3 vNormalW;
   #include <common>
   #include <fog_pars_fragment>
+${LAGOON_GLSL}
   float ripple(vec2 q, float t) {
     vec2 p = q * 0.11;
     float warpA = sin(p.y * 1.7 + t * 0.9) * 1.4;
@@ -223,7 +211,7 @@ const FUNNEL_FRAG = /* glsl */ `
     float r = max(length(vLocal), 1.0);
     float k = clamp(1.0 - r / uRadius, 0.0, 1.0);
     float theta = atan(vLocal.y, vLocal.x);
-    float omega = (22.0 + 42.0 * k) / r * smoothstep(uRadius + 2.0, uRadius - 15.0, r);
+    float omega = (22.0 + 42.0 * k) / r * (1.0 - smoothstep(uRadius - 15.0, uRadius + 2.0, r));
     float pa = fract(uTime * 0.3);
     float pb = fract(uTime * 0.3 + 0.5);
     float wa = 1.0 - abs(2.0 * pa - 1.0);
@@ -250,7 +238,7 @@ const FUNNEL_FRAG = /* glsl */ `
     color *= mix(mix(0.72, 0.92, step(0.3, lambert)), 1.08, step(0.7, lambert));
 
     color = mix(color, color * 1.35 + vec3(0.02, 0.05, 0.06), smoothstep(0.25, 0.7, st) * 0.45 * flow);
-    color *= 1.0 - smoothstep(-0.35, -0.85, st) * 0.22 * flow;
+    color *= 1.0 - (1.0 - smoothstep(-0.85, -0.35, st)) * 0.22 * flow;
     color = mix(color, foam, smoothstep(0.72, 0.86, st) * (0.25 + 0.5 * k) * flow);
     color = mix(color, foam, smoothstep(0.8, 0.86, rip) * 0.45 * (1.0 - flow * 0.6));
     color = mix(color, foam, smoothstep(0.9, 0.96, h) * 0.7 * (1.0 - flow));
@@ -261,10 +249,7 @@ const FUNNEL_FRAG = /* glsl */ `
     color = mix(color, foam, step(0.55, glint) * 0.6 * (0.3 + flow));
 
     color = mix(color, vec3(0.0, 0.03, 0.06), smoothstep(-uDepth * 0.7, -uDepth - 26.0, vDepth));
-    vec3 plain = mix(uSeaDeep, uSeaShallow, smoothstep(0.25, 0.85, h));
-    plain *= mix(0.9, 1.06, step(0.62, lambert));
-    plain = mix(plain, foam, smoothstep(0.8, 0.86, rip) * 0.45);
-    plain = mix(plain, foam, smoothstep(0.9, 0.96, h) * 0.7);
+    vec3 plain = lagoonColor(vWorld, h, vNormalW, sun, vec2(0.0));
     color = mix(plain, color, smoothstep(uRadius + 2.0 - uSeam, uRadius + 2.0 - uSeam - uRim, r));
     gl_FragColor = vec4(color, 1.0);
     #include <colorspace_fragment>
@@ -356,14 +341,13 @@ export class Whirlpool {
     this.material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2(center.x, center.z) }, uRadius: { value: radius }, uDepth: { value: DEPTH }, uDrain: { value: DRAIN }, uCenterW: { value: new THREE.Vector2(center.x, center.z) }, uSunDir: { value: new THREE.Vector3(0.4, 1, 0.3) }, uRim: { value: RIM_BAND }, uSeam: { value: RIM_SEAM }, uSeaDeep: { value: new THREE.Color(SEA.deep) }, uSeaShallow: { value: new THREE.Color(SEA.shallow) } },
+        { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2(center.x, center.z) }, uRadius: { value: radius }, uDepth: { value: DEPTH }, uDrain: { value: DRAIN }, uCenterW: { value: new THREE.Vector2(center.x, center.z) }, uSunDir: { value: new THREE.Vector3(0.4, 1, 0.3) }, uRim: { value: RIM_BAND }, uSeam: { value: RIM_SEAM } },
       ]),
       vertexShader: FUNNEL_VERT,
       fragmentShader: FUNNEL_FRAG,
       fog: true,
     });
     const funnel = new THREE.Mesh(funnelGeometry(center, radius), this.material);
-    funnel.position.y = site.lift;
     this.group.add(funnel);
     const tube = new THREE.Mesh(new THREE.TubeGeometry(flume.curve, 120, flume.radius, 14, false), new THREE.MeshBasicMaterial({ color: 0x0b141c, side: THREE.BackSide }));
     this.group.add(tube);
@@ -579,12 +563,19 @@ export class Whirlpool {
     if (b.vortex || (i > site.entryIdx - 2 && i < site.holeIdx)) {
       b.vortex = { drain: 0 };
       const a = Math.random() * Math.PI * 2;
-      const r = site.radius - 10;
+      // Invert progress() so being sunk in the vortex does not reset the whole descent.
+      const progress = THREE.MathUtils.clamp((b.trackS - site.entryS) / (site.holeS - site.entryS - t.spacing * 2), 0, 1);
+      if (progress >= 0.8) {
+        b.vortex.flume = (progress - 0.8) * 5 * site.flume.length;
+        this.place(b, b.vortex.flume);
+        return { x: b.pos.x, z: b.pos.z, heading: b.heading };
+      }
+      const limit = site.radius - WALL_GAP;
+      const r = limit - (limit - DRAIN) * progress / 0.8;
       return { x: site.center.x + Math.cos(a) * r, z: site.center.z + Math.sin(a) * r, heading: -a };
     }
-    const back = t.mainIndex(t.step(b.trackIdx, -10));
-    if (back >= site.entryIdx - 2 && back < site.holeIdx + 30) {
-      const idx = t.wrap(site.holeIdx + 40);
+    if (i >= site.holeIdx && i < site.holeIdx + 30) {
+      const idx = Math.max(site.holeIdx + 2, i - 5);
       return { ...t.point(idx, 0), heading: t.heading(idx), idx };
     }
     return null;

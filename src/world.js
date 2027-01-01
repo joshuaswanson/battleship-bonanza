@@ -4,7 +4,7 @@ import { createWater, waveHeight } from './water.js';
 import { ellipseHit, courseBuoys } from './terrain.js';
 import { toon, outlineMaterial, mulberry32 } from './toon.js';
 import { createWaterfalls } from './waterfall.js';
-import { leafBush, fern, leafCanopy, jungleClump } from './foliage.js';
+import { leaf, leafBush, fern, leafCanopy, jungleClump } from './foliage.js';
 import { whirlpoolSite, Whirlpool, flumeStream } from './whirlpool.js';
 import { OUTER_LIMIT } from './race/shared.js';
 
@@ -68,14 +68,21 @@ function mossyRock() {
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        float mottle = rockNoise(vRock * 0.11);
+        float mottle = rockNoise(vRock * vec3(0.13, 0.23, 0.13));
         float fleck = rockNoise(vRock * 0.42 + 7.0);
-        diffuseColor.rgb *= 0.88 + 0.16 * mottle + 0.07 * fleck;
-        float seam = abs(fract((vRock.y + mottle * 3.5) * 0.16) - 0.5);
-        diffuseColor.rgb *= 1.0 - (1.0 - smoothstep(0.0, 0.035, seam)) * 0.2;
-        float edge = max(fwidth(vGreen), 1e-4);
-        float covered = smoothstep(0.5 - edge, 0.5 + edge, vGreen);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vMoss, covered);`,
+        float bed = (vRock.y + mottle * 1.8 + fleck * 0.45) * 0.21;
+        float seam = fract(bed);
+        float shade = smoothstep(0.01, 0.17, seam) * (1.0 - smoothstep(0.94, 1.0, seam));
+        float detail = 1.0 - smoothstep(0.08, 0.48, fwidth(bed));
+        diffuseColor.rgb *= (0.72 + 0.37 * mottle + 0.16 * fleck)
+          * mix(1.0, 0.72 + shade * 0.28, detail);
+        float growth = vGreen + (mottle - 0.5) * 0.44 + (fleck - 0.5) * 0.24;
+        float edge = max(fwidth(growth), 0.018);
+        float covered = smoothstep(0.43 - edge, 0.43 + edge, growth);
+        vec3 moss = mix(vec3(0.025, 0.20, 0.083), vMoss, smoothstep(0.4, 0.98, growth));
+        diffuseColor.rgb = mix(diffuseColor.rgb, moss * (0.72 + fleck * 0.48), covered);
+        float wet = 1.0 - smoothstep(0.5, 3.8, vRock.y + fleck);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.032, 0.105, 0.125), wet * 0.76);`,
       );
   };
   return material;
@@ -377,6 +384,7 @@ const LEAF_PALETTES = [
   [0xb4dc5c, 0x4f9a2c],
   [0x86c94c, 0x2f7a22],
 ];
+const BAY_LEAVES = [[0xbbef45, 0x168146], [0x80e54c, 0x087152], [0xd4ee55, 0x48a32a]];
 const BARK = [new THREE.Color(0xd39a5c), new THREE.Color(0x9c6a3a)];
 
 export function trunkGeometry(points, baseRadius, bark = BARK) {
@@ -407,13 +415,14 @@ export function trunkGeometry(points, baseRadius, bark = BARK) {
   return g;
 }
 
-function frondGeometry(start, heading, elevation, length, width, droop, palette) {
+function frondGeometry(start, heading, elevation, length, width, droop, palette, bay) {
   const steps = 16;
   const horiz = new THREE.Vector3(Math.cos(heading), 0, Math.sin(heading));
   const side = new THREE.Vector3(-horiz.z, 0, horiz.x);
   const light = new THREE.Color(palette[0]);
   const dark = new THREE.Color(palette[1]);
   const under = dark.clone().multiplyScalar(0.8);
+  const rib = dark.clone();
   const spine = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -421,7 +430,7 @@ function frondGeometry(start, heading, elevation, length, width, droop, palette)
       start
         .clone()
         .addScaledVector(horiz, length * t * (0.8 + 0.2 * Math.cos(elevation)))
-        .addScaledVector(UP, length * (Math.sin(elevation) * t - droop * t * t)),
+        .addScaledVector(UP, length * (Math.sin(elevation) * t - droop * t * t + (bay ? 0.66 * t * (1 - t) : 0))),
     );
   }
   const pos = [];
@@ -436,12 +445,14 @@ function frondGeometry(start, heading, elevation, length, width, droop, palette)
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     tangent.subVectors(spine[Math.min(steps, i + 1)], spine[Math.max(0, i - 1)]).normalize();
-    const w = width * Math.sin(Math.PI * Math.pow(t, 0.7)) * (1 - 0.3 * t) * (i % 2 ? 0.55 : 1);
+    const w = bay
+      ? width * 1.28 * Math.sin(Math.PI * Math.pow(t, 0.84)) * (i % 2 ? 0.42 : 1)
+      : width * Math.sin(Math.PI * Math.pow(t, 0.7)) * (1 - 0.3 * t) * (i % 2 ? 0.55 : 1);
     const thick = 0.16 * Math.sin(Math.PI * t);
     const edge = (s) =>
-      spine[i].clone().addScaledVector(side, s * w).addScaledVector(tangent, -0.45 * w).addScaledVector(UP, -0.45 * w);
+      spine[i].clone().addScaledVector(side, s * w).addScaledVector(tangent, (bay ? 0.5 : -0.45) * w).addScaledVector(UP, -0.45 * w);
     rows.push({
-      top: vertex(spine[i], light),
+      top: vertex(spine[i], bay ? rib.copy(dark).lerp(light, Math.min(1, 0.12 + t * 1.45)) : light),
       bottom: vertex(spine[i].clone().addScaledVector(UP, -thick), under),
       left: vertex(edge(-1), dark),
       right: vertex(edge(1), dark),
@@ -478,14 +489,15 @@ export function addPalm(batch, x, baseY, z, rand, { height, lean, dir }) {
       z + Math.sin(dir) * out + Math.cos(dir) * sideways,
     ));
   }
-  const radius = 0.4 + height * 0.03;
+  const radius = batch.bay ? 0.26 + height * 0.024 : 0.4 + height * 0.03;
   batch.add('trunk', trunkGeometry(points, radius));
 
   const top = points[points.length - 1];
   batch.add('crown', LOW_SPHERE, mat(top.x, top.y + 0.1, top.z, radius * 1.3, radius * 1.1, radius * 1.3));
-  const palette = LEAF_PALETTES[Math.floor(rand() * LEAF_PALETTES.length)];
+  const palettes = batch.bay ? BAY_LEAVES : LEAF_PALETTES;
+  const palette = palettes[Math.floor(rand() * palettes.length)];
   const spin = rand() * Math.PI * 2;
-  const size = 3.8 + height * 0.22;
+  const size = batch.bay ? 4.3 + height * 0.32 : 3.8 + height * 0.22;
   const fronds = 10 + Math.floor(rand() * 4);
   for (let i = 0; i < fronds; i++) {
     const heading = spin + (i / fronds) * Math.PI * 2 + (rand() - 0.5) * 0.35;
@@ -500,6 +512,7 @@ export function addPalm(batch, x, baseY, z, rand, { height, lean, dir }) {
         1.0 + rand() * 0.3,
         upper ? 0.55 : 0.75 + rand() * 0.35,
         palette,
+        batch.bay,
       ),
     );
   }
@@ -738,8 +751,7 @@ function addIsland(batch, x, z, r, rand, { clearCenter = 0 } = {}) {
   }
   for (const blob of sand) {
     addBlob(batch, 'sand', blob);
-    batch.add('foam', RING, mat(blob.x, 0.25, blob.z, blob.rx * 1.03, 6, blob.rz * 1.03, 0, blob.rot, 0));
-    batch.add('foam', RING, mat(blob.x, 0.1, blob.z, blob.rx * 1.13, 4, blob.rz * 1.13, 0, blob.rot, 0));
+    blob.top = blob.h + 4;
   }
   const sandAt = islandSurface(sand);
 
@@ -828,12 +840,12 @@ function addIsland(batch, x, z, r, rand, { clearCenter = 0 } = {}) {
   return sand;
 }
 
-const ROCK_DARK = new THREE.Color(0x7b7873);
-const ROCK_MID = new THREE.Color(0xaba59b);
-const ROCK_LIGHT = new THREE.Color(0xdcd5c6);
-const ROCK_WARM = new THREE.Color(0xc8b89c);
-const ROCK_WET = new THREE.Color(0x47504b);
-const ROCK_CRACK = new THREE.Color(0x56534e);
+const ROCK_DARK = new THREE.Color(0x69576b);
+const ROCK_MID = new THREE.Color(0xb68668);
+const ROCK_LIGHT = new THREE.Color(0xffd596);
+const ROCK_WARM = new THREE.Color(0xeca55f);
+const ROCK_WET = new THREE.Color(0x324858);
+const ROCK_CRACK = new THREE.Color(0x634652);
 
 function paintPillar(g, top) {
   g.computeVertexNormals();
@@ -860,7 +872,7 @@ function paintPillar(g, top) {
     colors.push(color.r, color.g, color.b);
     const ny = nor.getY(i);
     const drape = 0.5 + 0.5 * Math.sin(Math.atan2(z, x) * 5 + x);
-    const hang = THREE.MathUtils.smoothstep(y, top - 5 - 16 * drape * drape, top - 0.5) * drape * 0.85;
+    const hang = THREE.MathUtils.smoothstep(y, top - 5 - 12 * drape, top - 0.5) * (0.52 + drape * 0.42);
     greens.push(Math.max(THREE.MathUtils.smoothstep(ny, 0.55, 0.75) * THREE.MathUtils.smoothstep(y, 2.5, 4), hang));
     const tone = grain > 0.1 ? GRASS_EDGE : GRASS_TONE;
     moss.push(tone.r, tone.g, tone.b);
@@ -966,7 +978,9 @@ function pillarGeometry(radius, height, rand, notch = null) {
     topRadius: capRadius * 0.95,
     footprint: radius * 1.14 * Math.max(...radial) * Math.max(stretch, 1 / stretch),
     ledge: tiered ? { y: ledge * span - 2, inner: radius * shrink, outer: radius * 0.96 * Math.min(...radial) } : null,
+    base: ring[0],
     rim: plain,
+    shelf: tiered ? ring[3] : null,
     spout,
   };
 }
@@ -1004,7 +1018,7 @@ function plantTop(batch, x, y, z, radius, rand, density = 1) {
 
 function drapePillar(batch, x, z, pillar, plants) {
   const rand = mulberry32(Math.round(x * 131 + z * 977));
-  const spots = Math.floor(rand() * 3.4 * plants);
+  const spots = Math.floor((1.5 + rand() * 3.4) * plants);
   const drop = pillar.ledge ? pillar.top.y - pillar.ledge.y - 1 : pillar.top.y - 3;
   for (let n = 0; n < spots; n++) {
     const [vx, vy, vz] = pillar.rim[Math.floor(rand() * pillar.rim.length)];
@@ -1033,6 +1047,69 @@ function drapePillar(batch, x, z, pillar, plants) {
   }
 }
 
+// Fractured spurs break up the vertical faces inside each island's collision radius.
+function addSpurs(batch, x, z, pillar, rand) {
+  const count = 2 + Math.floor(rand() * 4);
+  const start = rand() * pillar.base.length;
+  for (let k = 0; k < count; k++) {
+    const i = Math.floor(start + k * pillar.base.length / count) % pillar.base.length;
+    const [ax, , az] = pillar.base[i];
+    const [bx, , bz] = pillar.base[(i + 1) % pillar.base.length];
+    const yaw = Math.atan2(ax + bx, az + bz);
+    const r = pillar.footprint * (0.18 + rand() * 0.13);
+    const d = Math.min(Math.hypot(ax + bx, az + bz) * 0.48, pillar.footprint - r);
+    const px = x + d * Math.sin(yaw);
+    const pz = z + d * Math.cos(yaw);
+    const h = Math.min(pillar.top.y * (0.19 + rand() * 0.54), r * 4);
+    const rock = new THREE.CylinderGeometry(0.65, 1, 1, 6, 3).toNonIndexed();
+    const pos = rock.attributes.position;
+    for (let j = 0; j < pos.count; j++) {
+      const t = pos.getY(j) + 0.5;
+      const u = pos.getX(j);
+      const v = pos.getZ(j);
+      const rough = 0.92 + 0.08 * Math.sin(u * 7 + t * 9 + k);
+      pos.setXYZ(j, u * r * rough, t * (h + 2 + u * r * 0.4) - 2, (v * rough - t * 0.25) * r);
+    }
+    rock.deleteAttribute('uv');
+    batch.add('rockland', paintPillar(rock, h + 4), mat(px, 0, pz, 1, 1, 1, 0, yaw, 0));
+    if (rand() < 0.65) {
+      fern(batch, px, h - 0.18, pz, rand, Math.min(1.6, r * 0.52), { yaw, spread: 3.8, droop: 0.8 });
+    }
+  }
+}
+
+// Follow the polygon edges so plants grow out of the lip even on stretched islands.
+function dressLedges(batch, x, z, pillar) {
+  const rand = mulberry32(Math.floor(x * 257 - z * 311));
+  addSpurs(batch, x, z, pillar, rand);
+  for (const ring of [pillar.rim, pillar.shelf]) {
+    if (!ring) continue;
+    for (let i = 0; i < ring.length; i++) {
+      if (rand() < 0.32) continue;
+      const [ax, y, az] = ring[i];
+      const [bx, , bz] = ring[(i + 1) % ring.length];
+      const u = 0.18 + rand() * 0.64;
+      const px = x + ax + (bx - ax) * u;
+      const pz = z + az + (bz - az) * u;
+      const yaw = Math.atan2(bz - az, ax - bx);
+      const size = 1.3 + rand() * 1.7;
+      batch.add('mossDark', ROCK, mat(px, y - 0.5, pz, size * 1.5, size * 0.65, size * 0.72, 0, yaw, 0));
+      for (let k = -3; k <= 3; k++) {
+        leaf(batch, k % 2 ? 'jungleLight' : 'moss', px, y + 0.35, pz, yaw + k * 0.54, rand() * 1.3 - 0.73, size * (0.46 + rand() * 0.3));
+      }
+      if (rand() < 0.35) {
+        for (let k = -1; k <= 1; k++) {
+          leaf(batch, k ? 'coralBloom' : 'goldBloom', px, y + 0.5, pz, yaw + k * 0.9, -1.25 + Math.abs(k) * 0.54, size * 0.48);
+        }
+      }
+      if (ring === pillar.shelf && rand() < 0.28) {
+        addPalm(batch, px - Math.sin(yaw) * 0.6, y - 0.5, pz - Math.cos(yaw) * 0.6, rand,
+          { height: 5 + rand() * 4, lean: 0.45 + rand() * 0.32, dir: Math.PI / 2 - yaw });
+      }
+    }
+  }
+}
+
 const PILLAR_CROWN = 14;
 
 function addPillar(batch, x, z, rand, { radius, height, plants = 1 }) {
@@ -1049,11 +1126,11 @@ function addPillar(batch, x, z, rand, { radius, height, plants = 1 }) {
     entry.geometry = cut.geometry;
     return cut.spout.add(new THREE.Vector3(x, 0, z));
   };
-  batch.add('foam', RING, mat(x, 0.2, z, pillar.footprint * 1.05, 6, pillar.footprint * 1.05));
   const top = pillar.top.clone().add(new THREE.Vector3(x, 0, z));
   if (plants) {
     plantTop(batch, top.x, top.y, top.z, pillar.topRadius, rand, plants);
     drapePillar(batch, x, z, pillar, plants);
+    if (plants === 1) dressLedges(batch, x, z, pillar);
   }
   if (plants && pillar.ledge) {
     const { y, inner, outer } = pillar.ledge;
@@ -1074,14 +1151,13 @@ function addPillar(batch, x, z, rand, { radius, height, plants = 1 }) {
   return { blob: { x, z, rx: pillar.footprint, rz: pillar.footprint, rot: 0, top: height + PILLAR_CROWN }, top, topRadius: pillar.topRadius, footprint: pillar.footprint, notch };
 }
 
-function waterfallSpec(batch, pillar, x, z, toward, rand) {
+function waterfallSpec(pillar, x, z, toward, rand) {
   const dx = Math.cos(toward);
   const dz = Math.sin(toward);
   const foot = new THREE.Vector3(x + dx * pillar.footprint * 1.12, 0.2, z + dz * pillar.footprint * 1.12);
-  const width = 3.2 + rand() * 1.6;
+  const width = 5.3 + rand() * 2.4;
   const top = pillar.notch(toward, width);
   top.y -= 0.2;
-  batch.add('foam', RING, mat(foot.x + dx * 3, 0.25, foot.z + dz * 3, width * 1.6, 6, width * 1.6));
   return { top, foot, dx, dz, width };
 }
 
@@ -1340,7 +1416,6 @@ function addArchAt(batch, x0, z0, heading, span, rand) {
     const foot = world(f.c[0], 0, f.c[2]);
     const rx = f.w * 1.12;
     const rz = f.d * 1.12;
-    batch.add('foam', RING, mat(foot.x, 0.2, foot.z, rx * 1.05, 6, rz * 1.05, 0, heading, 0));
     for (let k = 0; k < 7; k++) {
       const a = rand() * Math.PI * 2;
       const sz = 1.4 + rand() * 2.6;
@@ -1361,25 +1436,13 @@ const MAINLAND_ROWS = [-14, -5, -1.5, ...FACE_KNOTS, 24, 32, 60, 120, 240, 520, 
 const CARVED_ROWS = [-14, -5, -1.5, ...FACE_KNOTS, ...Array.from({ length: 166 }, (_, k) => 20 + k * 4), 720, 1100, 1700, 2600];
 const CARVE_FLOOR = -8;
 const CRATER_FLOOR = -80;
-const BANK_HEIGHT = 12;
-const BANK_REACH = 60;
 const LAND_SPAN = 2600;
 const HORIZON_SEA = 8000;
 const HORIZON_DROP = -1.6;
 const CRATER_WALL = 12;
 const CAVE_WALL = 8;
 
-const naturalRise = (x, d) => mainlandHeight(x) + Math.min(1, d / 40) * (6 * Math.sin(x * 0.02 + d * 0.03) + 5 * Math.sin(d * 0.05 - x * 0.011));
-let raisedBasin = null;
-function basinBank(x, z) {
-  const site = raisedBasin;
-  const gap = Math.min(site.caveDistance(x, z) - CAVE_WALL, Math.hypot(x - site.center.x, z - site.center.z) - site.radius - CRATER_WALL);
-  return site.lift + BANK_HEIGHT * (1 - THREE.MathUtils.smoothstep(gap, BANK_REACH * 0.5, BANK_REACH));
-}
-const mainlandRise = (x, d) => {
-  const natural = naturalRise(x, d);
-  return raisedBasin && d >= FACE_DEPTH ? Math.max(natural, basinBank(x, mainlandEdge(x) + d)) : natural;
-};
+const mainlandRise = (x, d) => mainlandHeight(x) + Math.min(1, d / 40) * (6 * Math.sin(x * 0.02 + d * 0.03) + 5 * Math.sin(d * 0.05 - x * 0.011));
 const faceSway = (x, y) => Math.sin(y * 0.22 + x * 0.09) * 2.6 + Math.sin(y * 0.07 + x * 0.21) * 1.8;
 
 function faceHeights(x) {
@@ -1424,24 +1487,12 @@ function baseCarve(site, x, z) {
   let h = Infinity;
   const a = Math.atan2(z - site.center.z, x - site.center.x);
   const r = Math.hypot(x - site.center.x, z - site.center.z) - (site.radius + 2) + Math.sin(a * 9) * 1.2 + Math.sin(a * 23 + 1) * 0.7;
-  const wallRise = site.lift ? (BANK_HEIGHT + 2 - CARVE_FLOOR) / CRATER_WALL : 90 / CRATER_WALL;
-  if (r < CRATER_WALL + 2) h = site.lift + (r < 0 ? CRATER_FLOOR : CARVE_FLOOR + r * wallRise);
+  if (r < CRATER_WALL + 2) h = r < 0 ? CRATER_FLOOR : CARVE_FLOOR + r * (90 / CRATER_WALL);
   const d = site.caveDistance(x, z);
-  if (d < CAVE_WALL + 2) h = Math.min(h, site.lift + CARVE_FLOOR + (Math.max(0, d) / CAVE_WALL) * 90);
-  if (site.sillBack && z - mainlandEdge(x) < site.sillBack) h = Math.max(h, site.lift + SILL_TOP);
+  if (d < CAVE_WALL + 2) h = Math.min(h, CARVE_FLOOR + (Math.max(0, d) / CAVE_WALL) * 90);
   return h;
 }
 
-const SILL_TOP = 9;
-const BASIN_STEP = 3;
-const BASIN_MARGIN = 12;
-const BASIN_SLACK = 30;
-const BASIN_DRY = 6;
-const BASIN_HOLE = 4;
-const BASIN_FADE = 12;
-const SILL_DEPTH = 9;
-const SILL_TUCK = 2;
-const SPRING_SETBACK = 14;
 const GULLY_RECESS = 5;
 const GULLY_NOTCH = 6;
 const GULLY_BED = 1.4;
@@ -1491,26 +1542,11 @@ function gullyBox(g) {
   return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
 }
 
-function addSillRocks(site, rand) {
-  site.sillRocks = [];
-  const [mouth] = caveFrames(site, false);
-  for (let k = -1; k <= 1; k += 0.13) {
-    const lat = k * (mouth.half + CAVE_WALL);
-    const x = mouth.x + mouth.nx * lat;
-    const z = mainlandEdge(x) + site.sillBack - SILL_DEPTH * (0.2 + 0.5 * rand());
-    site.sillRocks.push({ x, z, s: 2.6 + rand() * 1.8, turn: rand() * 6 });
-  }
-}
-
-function dressSill(batch, site) {
-  for (const r of site.sillRocks) batch.add(r.s > 3.6 ? 'rock' : 'rockland', ROCK, mat(r.x, site.lift + SILL_TOP + r.s * 0.25, r.z, r.s * 1.3, r.s * 0.9, r.s, 0.2, r.turn, 0.1));
-}
-
 function bayGullies(site) {
   const rand = mulberry32(5150);
   const { center, radius } = site;
   const gullies = [];
-  const add = (x, z, dx, dz, foot, width, level = site.lift) => gullies.push({ x, z, dx, dz, foot, width, level, half: width / 2 + 3 });
+  const add = (x, z, dx, dz, foot, width) => gullies.push({ x, z, dx, dz, foot, width, half: width / 2 + 3 });
   for (const a of [2.1, 3.5, 4.8]) {
     const ox = Math.cos(a);
     const oz = Math.sin(a);
@@ -1525,15 +1561,7 @@ function bayGullies(site) {
     const rim = f.half + CAVE_WALL - 0.5;
     add(f.x + f.nx * side * rim, f.z + f.nz * side * rim, -f.nx * side, -f.nz * side, [f.x + f.nx * side * (f.half - 3), f.z + f.nz * side * (f.half - 3)], 3.5 + rand() * 1.5);
   });
-  if (site.lift) addSillRocks(site, rand);
-  if (site.lift) {
-    const head = caveFrames(site, false).find((f) => f.z > mainlandEdge(f.x) + site.sillBack + SPRING_SETBACK);
-    for (const side of [-1, 1]) {
-      const rim = head.half + CAVE_WALL - 0.5;
-      add(head.x + head.nx * side * rim, head.z + head.nz * side * rim, -head.nx * side, -head.nz * side, [head.x + head.nx * side * (head.half - 3), head.z + head.nz * side * (head.half - 3)], 6 + rand() * 1.5);
-    }
-  }
-  for (const x of [-360, -230, 270, 395]) add(x, mainlandEdge(x) + FACE_DEPTH, 0, -1, [x, mainlandEdge(x) - 3], 3 + rand() * 1.5, 0);
+  for (const x of [-360, -230, 270, 395]) add(x, mainlandEdge(x) + FACE_DEPTH, 0, -1, [x, mainlandEdge(x) - 3], 3 + rand() * 1.5);
   return gullies;
 }
 
@@ -1553,7 +1581,7 @@ function gullyFall(site, g) {
   const [fx, fz] = g.foot;
   const head = GULLY_HEAD + 1.5;
   const run = lip.s - head;
-  const drop = Math.hypot(fx - lip.x, lip.y - g.level, fz - lip.z);
+  const drop = Math.hypot(fx - lip.x, lip.y, fz - lip.z);
   const inside = run / (run + drop);
   const path = (spec, t) => {
     if (t <= inside) {
@@ -1564,11 +1592,11 @@ function gullyFall(site, g) {
     }
     const k = (t - inside) / (1 - inside);
     const out = Math.sin(Math.PI * k) * 2.2 + k * 1.5 + Math.min(1, k * 6) * 1.2;
-    return [lip.x + (fx - lip.x) * k + g.dx * out, lip.y + 0.5 - (lip.y - g.level + 0.3) * k, lip.z + (fz - lip.z) * k + g.dz * out];
+    return [lip.x + (fx - lip.x) * k + g.dx * out, lip.y + 0.5 - (lip.y + 0.3) * k, lip.z + (fz - lip.z) * k + g.dz * out];
   };
   return {
     top: new THREE.Vector3(lip.x, lip.y, lip.z),
-    foot: new THREE.Vector3(fx, g.level + 0.2, fz),
+    foot: new THREE.Vector3(fx, 0.2, fz),
     dx: g.dx,
     dz: g.dz,
     width: g.width,
@@ -1704,7 +1732,7 @@ function addMainland(batch, rand, site = null) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setIndex(indices);
-  const land = paintPillar(g.toNonIndexed(), 1e9);
+  const land = paintPillar(g.index ? g.toNonIndexed() : g, 1e9);
   const nor = land.attributes.normal;
   const green = land.attributes.aGreen;
   for (let i = 0; i < green.count; i++) green.setX(i, THREE.MathUtils.smoothstep(nor.getY(i), 0.55, 0.75));
@@ -1936,35 +1964,6 @@ function addMouthJungle(batch, { p, nx, nz, fx, fz, wide }, rand) {
 
 const LIP_RADIUS = 1.5;
 
-const PLATEAU_VIEW = 300;
-const PLATEAU_GRID = 19;
-const PLATEAU_BACK = 82;
-
-function addPlateauJungle(batch, track, site, rand) {
-  const flight = [];
-  for (let i = 0; i < track.N; i += 4) {
-    if (track.formAt(i * track.spacing) && track.pz[i] > mainlandEdge(track.px[i])) flight.push([track.px[i], track.pz[i]]);
-  }
-  if (!flight.length) return;
-  const xs = flight.map((p) => p[0]);
-  const zs = flight.map((p) => p[1]);
-  for (let gx = Math.min(...xs) - PLATEAU_VIEW; gx <= Math.max(...xs) + PLATEAU_VIEW; gx += PLATEAU_GRID) {
-    for (let gz = Math.min(...zs) - PLATEAU_VIEW; gz <= Math.max(...zs) + PLATEAU_VIEW; gz += PLATEAU_GRID) {
-      const x = gx + (rand() - 0.5) * PLATEAU_GRID;
-      const z = gz + (rand() - 0.5) * PLATEAU_GRID;
-      const pick = rand();
-      const size = rand();
-      if (z < mainlandEdge(x) + PLATEAU_BACK || pick < 0.22) continue;
-      if (!flight.some(([fx, fz]) => Math.hypot(fx - x, fz - z) < PLATEAU_VIEW)) continue;
-      if (Math.hypot(x - site.center.x, z - site.center.z) < site.radius + CRATER_WALL + 36) continue;
-      const y = mainlandGround(x, z);
-      if (carveHeight(site, x, z) < y - 0.5 || site.caveDistance(x, z) < CAVE_WALL + 6) continue;
-      if (pick < 0.4) addPalm(batch, x, y - 0.4, z, rand, { height: 9 + size * 8, lean: 0.15 + rand() * 0.35, dir: rand() * Math.PI * 2 });
-      else if (pick < 0.8) canopyTree(batch, x, y - 0.3, z, rand, 3.2 + size * 3.2);
-      else leafBush(batch, x, y - 0.3, z, rand, 2 + size * 2.4);
-    }
-  }
-}
 
 function addCrater(batch, site, rand) {
   const { center, radius } = site;
@@ -1987,16 +1986,14 @@ function bayWaters(site) {
   return { sample: (x, z) => site.sample(x, z, out) };
 }
 
-const WING_ROOM = 9;
 
 function courseReach(track, site) {
   const reach = [new Float32Array(track.total), new Float32Array(track.total)];
   for (let i = 0; i < track.total; i++) {
     for (const [k, side] of [[0, -1], [1, 1]]) {
       let lim = track.hw[i] + OUTER_LIMIT;
-      const aloft = i < track.N && track.formAt(i * track.spacing);
-      if (i >= site.mouthIdx - 30 && i <= site.entryIdx) lim = track.hw[i] - (aloft ? WING_ROOM : 1.5);
-      else if (!aloft && (i < site.holeIdx || i > site.holeIdx + 25)) {
+      if (i >= site.mouthIdx - 30 && i <= site.entryIdx) lim = track.hw[i] - 1.5;
+      else if (i < site.holeIdx || i > site.holeIdx + 25) {
         for (let d = 0; d < lim; d += 1.5) {
           const x = track.px[i] + track.nx[i] * side * d;
           const z = track.pz[i] + track.nz[i] * side * d;
@@ -2112,51 +2109,13 @@ function addCaveInterior(batch, site, scene, rand) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(water, 3));
   g.setAttribute('aShade', new THREE.Float32BufferAttribute(shades, 3));
   g.computeVertexNormals();
-  const pool = createWater({ geometry: g, flat: true });
+  const pool = createWater({ geometry: g, flat: true, lagoon: true });
   pool.mesh.material.polygonOffset = true;
   pool.mesh.material.polygonOffsetFactor = -2;
   pool.mesh.material.polygonOffsetUnits = -2;
   scene.add(pool.mesh);
   return pool;
 }
-
-
-function addGorgeRiver(site, scene) {
-  const pts = [...site.cave, { x: site.center.x, z: site.center.z, half: site.radius + CRATER_WALL }];
-  const minX = Math.min(...pts.map((p) => p.x - p.half)) - BASIN_MARGIN;
-  const maxX = Math.max(...pts.map((p) => p.x + p.half)) + BASIN_MARGIN;
-  const minZ = Math.min(...pts.map((p) => p.z - p.half)) - BASIN_MARGIN;
-  const maxZ = Math.max(...pts.map((p) => p.z + p.half)) + BASIN_MARGIN;
-  const y = site.lift + 0.12;
-  const inside = (x, z) => z > mainlandEdge(x) + site.sillBack - SILL_TUCK && carveHeight(site, x, z) < y + BASIN_SLACK;
-  const water = [];
-  for (let x = minX; x < maxX; x += BASIN_STEP) {
-    for (let z = minZ; z < maxZ; z += BASIN_STEP) {
-      const corners = [[x, z], [x + BASIN_STEP, z], [x, z + BASIN_STEP], [x + BASIN_STEP, z + BASIN_STEP]];
-      if (!corners.some(([cx, cz]) => inside(cx, cz)) || corners.some(([cx, cz]) => mainlandGround(cx, cz) < y + BASIN_DRY)) continue;
-      const v = corners.map(([cx, cz]) => [cx, y, cz]);
-      water.push(...v[0], ...v[2], ...v[1], ...v[1], ...v[2], ...v[3]);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(water, 3));
-  g.computeVertexNormals();
-  const basin = createWater({ geometry: g, flat: true, hole: [site.center.x, site.center.z, site.radius + 2 - BASIN_HOLE - BASIN_FADE], holeFade: BASIN_FADE });
-  scene.add(basin.mesh);
-  return basin;
-}
-
-function gorgeLip(site, x) {
-  let lo = 0.4;
-  let hi = FACE_DEPTH;
-  for (let k = 0; k < 24; k++) {
-    const mid = (lo + hi) / 2;
-    if (faceRise(x, mid) < site.lift + CARVE_FLOOR) lo = mid;
-    else hi = mid;
-  }
-  return lo;
-}
-
 
 function addGorge(batch, site, rand) {
   const frames = caveFrames(site, false).filter((f) => Math.hypot(f.x - site.center.x, f.z - site.center.z) > site.radius + CRATER_WALL + 6);
@@ -2324,20 +2283,18 @@ function createMarkerBuoy(kind) {
 }
 
 const BAY_SKY = { top: 0x1a78e6, horizon: SKY_HORIZON };
-const BAY_COLORS = { ...COLORS, moss: 0x6aa82c, mossDark: 0x4d8c22, jungle: 0x3d7a1d, jungleLight: 0x8cc63a, vineStem: 0x4a6a22, vineLeaf: 0x64a82a, vineLeafDark: 0x41801f };
+const BAY_COLORS = {
+  ...COLORS, moss: 0x41b64c, mossDark: 0x126947, jungle: 0x16814e, jungleLight: 0x9bdb35,
+  vineStem: 0x23653b, vineLeaf: 0x72bf32, vineLeafDark: 0x188545, rock: 0x877177,
+  coralBloom: 0xff4937, goldBloom: 0xffba24,
+};
 
-export function createWorld(scene, track, fx) {
-  raisedBasin = null;
-  if (track.map.arena) return createBayArena(scene, track.map.arena, fx);
+export function createWorld(scene, track) {
+  if (track.map.arena) return createBayArena(scene, track.map.arena);
   const site = track.map.whirlpool ? whirlpoolSite(track, mainlandEdge, cliffFace) : null;
-  raisedBasin = site?.lift ? site : null;
-  if (site?.lift) {
-    const [mouth] = caveFrames(site, false);
-    site.sillBack = gorgeLip(site, mouth.x) + SILL_DEPTH;
-  }
   if (site) site.gullies = bayGullies(site);
   track.whirlpool = site;
-  const fog = new THREE.Fog(SKY_HORIZON, 480, 950);
+  const fog = new THREE.Fog(0xade6fa, 90, 720);
 
   const sky = createSky(BAY_SKY);
   scene.add(sky);
@@ -2348,12 +2305,13 @@ export function createWorld(scene, track, fx) {
   scene.add(sun);
 
   const hole = site ? [site.center.x, site.center.z, site.radius + 2] : null;
-  const water = createWater({ hole });
+  const water = createWater({ lagoon: true, hole });
   if (site) water.mesh.position.z = 130;
   scene.add(water.mesh);
 
   const rand = mulberry32(20261023);
   const batch = new Batcher();
+  batch.bay = true;
   const half = track.halfWidth;
   const shores = [];
   const pillars = [];
@@ -2393,28 +2351,27 @@ export function createWorld(scene, track, fx) {
       if (height > 34 && radius > 9 && clearance < 90 && falls.length < 6 && rand() < 0.7) falls.push({ pillar, x, z, toward: Math.atan2(track.pz[near.idx] - z, track.px[near.idx] - x) });
     }
   }
-  const specs = falls.map((f) => waterfallSpec(batch, f.pillar, f.x, f.z, f.toward, rand));
+  const specs = falls.map((f) => waterfallSpec(f.pillar, f.x, f.z, f.toward, rand));
   let caveWater = null;
   if (site) {
     const dress = mulberry32(7101);
-    if (!site.lift) addCaveRoof(batch, site);
+    addCaveRoof(batch, site);
     addBlowholeCollar(batch, site);
-    caveWater = site.lift ? addGorgeRiver(site, scene) : addCaveInterior(batch, site, scene, dress);
+    caveWater = addCaveInterior(batch, site, scene, dress);
     addCrater(batch, site, rand);
     specs.push(...site.gullies.map((g) => gullyFall(site, g)), flumeStream(site));
     addGorge(batch, site, dress);
     addCliffDressing(batch, site, dress);
     for (const g of site.gullies) dressGully(batch, site, g, dress);
-    if (site.lift) dressSill(batch, site);
   }
   const waterfalls = createWaterfalls(specs, rand);
   scene.add(waterfalls.group);
   shores.push(...addFarIslands(batch, rand, track));
+  water.setShores(shores);
   addMainland(batch, rand, site);
   const horizon = createWater({ size: HORIZON_SEA, segments: 40, amp: 0, hole });
   horizon.mesh.position.y = HORIZON_DROP;
   scene.add(horizon.mesh);
-  if (site) addPlateauJungle(batch, track, site, mulberry32(51407));
   const whirlpool = site ? new Whirlpool({ track, site, group: scene }) : null;
   if (site) track.reach = courseReach(track, site);
   const islands = pillars.map((p) => ({ x: p.x, z: p.z, r: p.r }));
@@ -2425,7 +2382,7 @@ export function createWorld(scene, track, fx) {
   const chunks = batch.build(scenery, 0.12, BAY_COLORS);
   scene.add(scenery);
 
-  const buoys = courseBuoys(track, (idx) => !site || ((idx < site.mouthIdx - 10 || idx > site.holeIdx + 30) && !track.formAt(track.mainIndex(idx) * track.spacing)));
+  const buoys = courseBuoys(track, (idx) => !site || idx < site.mouthIdx - 10 || idx > site.holeIdx + 30);
   scene.add(buoys);
 
   const arch = createArch(track, half);
@@ -2491,7 +2448,7 @@ export function createWorld(scene, track, fx) {
         if (cloud.position.x > 1100) cloud.position.x = -1100;
       }
       flyGulls(gulls, t);
-      waterfalls.update(t, dt, camera, fx);
+      waterfalls.update(t, camera);
       for (const m of markers) {
         const ph = m.userData.phase;
         m.position.y = waveHeight(m.position.x, m.position.z, t) - 0.4;
@@ -2503,7 +2460,7 @@ export function createWorld(scene, track, fx) {
   };
 }
 
-function createBayArena(scene, arena, fx) {
+function createBayArena(scene, arena) {
   const fog = new THREE.Fog(SKY_HORIZON, 480, 950);
   const sky = createSky(BAY_SKY);
   scene.add(sky);
@@ -2511,11 +2468,12 @@ function createBayArena(scene, arena, fx) {
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   scene.add(sun);
-  const water = createWater();
+  const water = createWater({ lagoon: true });
   scene.add(water.mesh);
 
   const rand = mulberry32(20261028);
   const batch = new Batcher();
+  batch.bay = true;
   const shores = [];
   const reach = (x, z) => Math.sqrt((x / arena.rx) ** 2 + (z / arena.rz) ** 2);
   const tallest = Math.max(...arena.islands.map(([, , , height]) => height));
@@ -2523,7 +2481,7 @@ function createBayArena(scene, arena, fx) {
   for (const [x, z, radius, height] of arena.islands) {
     const pillar = addPillar(batch, x, z, rand, { radius, height });
     shores.push(pillar.blob);
-    if (height === tallest && x !== 0) specs.push(waterfallSpec(batch, pillar, x, z, Math.atan2(-z, -x), rand));
+    if (height === tallest && x !== 0) specs.push(waterfallSpec(pillar, x, z, Math.atan2(-z, -x), rand));
   }
   const archRand = mulberry32(20261031);
   for (const [x, z, heading, span] of arena.arches) shores.push(...addArchAt(batch, x, z, heading, span, archRand));
@@ -2567,6 +2525,8 @@ function createBayArena(scene, arena, fx) {
   const waterfalls = createWaterfalls(specs, rand);
   scene.add(waterfalls.group);
 
+  water.setShores(shores);
+
   const scenery = new THREE.Group();
   const chunks = batch.build(scenery, 0.12, BAY_COLORS);
   scene.add(scenery);
@@ -2594,7 +2554,7 @@ function createBayArena(scene, arena, fx) {
         if (cloud.position.x > 1100) cloud.position.x = -1100;
       }
       flyGulls(gulls, t);
-      waterfalls.update(t, dt, camera, fx);
+      waterfalls.update(t, camera);
     },
   };
 }
