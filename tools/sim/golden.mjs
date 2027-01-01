@@ -20,6 +20,7 @@ for (const id of (process.argv[3] ?? Object.keys(B).join(',')).split(',')) {
     const fxHash = createHash('md5'); const counts = {};
     const world = await (await import(`../../src/${B[id][0]}.js`))[B[id][1]](scene, track, any());
     setSurface(world.surface ?? null);
+    seed = 12345;
     const items = [['machinegun', 'missiles'], ['mines', 'spikes'], ['laser', 'emp'], ['saw', 'jetpack'], ['flamethrower', 'grapple'], ['machinegun', 'mines']];
     const defs = items.map((it, i) => ({ name: 'ai' + i, color: 0xff0000, items: it }));
     const race = new Race({ scene, track, fx: recorder(fxHash, counts, 'fx'), sfx: recorder(fxHash, counts, 'sfx'), shores: world.shores, solid: world.solid, raycast: world.raycast ?? null, chopper: world.chopper ?? null, hazards: world.hazards ?? null, defs, attract: true });
