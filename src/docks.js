@@ -14,7 +14,7 @@ const WALK = 5;
 const SLIP_DROP = 1.6;
 export const SKY_TOP = 0x04061a;
 export const SKY_HORIZON = 0x1b1530;
-export const HAZE = 0x0f0f1e;
+const HAZE = 0x0f0f1e;
 
 const BEAM_VERT = /* glsl */ `
   varying float vAlong;
@@ -114,12 +114,12 @@ const CAP = new THREE.BoxGeometry(1, 1, 1);
 const LAMP = new THREE.SphereGeometry(1, 10, 8);
 const BEAM = new THREE.ConeGeometry(1, 1, 18, 1, true).translate(0, -0.5, 0);
 const POOL = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
-export const WARM = new THREE.Color(0xffc27a);
-export const COOL = new THREE.Color(0xbcd4ff);
+const WARM = new THREE.Color(0xffc27a);
+const COOL = new THREE.Color(0xbcd4ff);
 const SEARCH = new THREE.Color(0xe6f0ff);
 const UP = new THREE.Vector3(0, 1, 0);
 
-export class Lights {
+class Lights {
   constructor() {
     this.beams = [];
     this.pools = [];
@@ -219,7 +219,7 @@ function quayWalls(track, landAt) {
   return new THREE.Mesh(geometry, toon(0xffffff, { vertexColors: true, side: THREE.DoubleSide }));
 }
 
-export function starfield(rand) {
+function starfield(rand) {
   const positions = [];
   for (let k = 0; k < 420; k++) {
     const a = rand() * Math.PI * 2;
@@ -232,7 +232,7 @@ export function starfield(rand) {
   return new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0xdfe6ff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: 0.8 }));
 }
 
-export function unlit(group) {
+function unlit(group) {
   const flat = new THREE.MeshBasicMaterial();
   const painted = new THREE.MeshBasicMaterial({ vertexColors: true });
   group.traverse((o) => {

@@ -1,8 +1,16 @@
 import { launch, wait, check } from '../lib.mjs';
 
 const { browser, page } = await launch({ width: 1280, height: 800 });
-await page.evaluate(() => localStorage.clear());
+await page.evaluate(() => {
+  localStorage.clear();
+  localStorage.setItem('bb-setup', JSON.stringify({ ...window.__bb.setup, map: 'retired', mode: 'old', arena: 'old' }));
+});
 await page.reload({ waitUntil: 'networkidle0' });
+if (process.env.CI) await page.evaluate(() => { window.__bb.skipRender = true; });
+check('retired settings fall back to a race', await page.evaluate(() => {
+  const { setup } = window.__bb;
+  return setup.map === 'random' && !('mode' in setup) && !('arena' in setup);
+}));
 await wait(1500);
 await page.screenshot({ path: 'tools/shots/screen-title.png' });
 await page.click('#btn-howto');
@@ -32,10 +40,9 @@ check('two locked items keep their slots', (await pick(['jetpack', 'grapple'])) 
 check('free items can swap', (await pick(['spikes', 'saw'])) === 'spikes,saw' && (await page.evaluate(() => !!document.querySelector('.slot-swap'))));
 await page.click('#btn-start');
 await wait(1600);
-await page.screenshot({ path: 'tools/shots/screen-modes.png' });
-await page.click('.mode-card[data-mode="race"]');
-await wait(1600);
 await page.screenshot({ path: 'tools/shots/screen-courses.png' });
+check('courses and online play are available directly', await page.evaluate(() =>
+  document.querySelectorAll('.map-card').length === 10 && document.getElementById('btn-online').offsetWidth > 0));
 await page.click('.map-card[data-map="jungle"]');
 await page.click('#btn-go');
 await page.waitForFunction(() => window.__bb.race && !window.__bb.race.attract, { timeout: 60000 });

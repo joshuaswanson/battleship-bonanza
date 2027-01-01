@@ -39,14 +39,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - dev: "bay,jungle,frozen,volcano"
+          - dev: "bay,jungle,frozen"
             prod: "bay,jungle,frozen"
-          - dev: "alps,venice,midway,canyon"
-            prod: "volcano,alps"
-          - dev: "docks,tuebingen,ctf:bay,ctf:fjord"
-            prod: "venice,midway"
-          - dev: "ctf:lagoon,ctf:harbor,cp:lagoon"
-            prod: "canyon,docks"
+          - dev: "volcano,alps,venice"
+            prod: "volcano,alps,venice"
+          - dev: "midway,canyon,docks"
+            prod: "midway,canyon,docks"
     env:
       CHROME_PATH: /usr/bin/google-chrome
     steps:

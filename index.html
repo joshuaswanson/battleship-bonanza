@@ -122,30 +122,6 @@
         </div>
       </section>
 
-      <section id="screen-modes" class="screen hidden">
-        <div class="maps">
-          <header class="maps-head">
-            <button id="btn-modes-back" class="btn btn-small" data-i18n="back">Back</button>
-            <h2 class="maps-title" data-i18n="pickMode">Pick a mode</h2>
-            <button id="btn-online" class="btn btn-small btn-online" data-i18n="online">Play online</button>
-          </header>
-          <div class="mode-cards">
-            <button class="map-card mode-card" data-mode="race" style="--i:0">
-              <div class="map-art" data-shot="race"></div>
-              <div class="map-text"><h3 data-i18n="modeRace">Race</h3><p data-i18n="modeRaceBlurb">Three laps, six boats, zero manners.</p></div>
-            </button>
-            <button class="map-card mode-card" data-mode="cp" style="--i:1">
-              <div class="map-art" data-shot="cp"></div>
-              <div class="map-text"><h3><span data-i18n="modeCp">Control points</span> <span class="beta-tag" data-i18n="beta">Beta</span></h3><p data-i18n="modeCpBlurb">Park on the buoy, hold your ground, shove them all the way home.</p></div>
-            </button>
-            <button class="map-card mode-card" data-mode="ctf" style="--i:2">
-              <div class="map-art" data-shot="ctf"></div>
-              <div class="map-text"><h3><span data-i18n="modeCtf">Capture the flag</span> <span class="beta-tag" data-i18n="beta">Beta</span></h3><p data-i18n="modeCtfBlurb">Steal their flag, bring it home, try not to sink.</p></div>
-            </button>
-          </div>
-        </div>
-      </section>
-
       <section id="screen-lobby" class="screen screen-dim hidden">
         <div class="panel lobby">
           <h2 data-i18n="online">Play online</h2>
@@ -173,6 +149,7 @@
           <header class="maps-head">
             <button id="btn-maps-back" class="btn btn-small" data-i18n="back">Back</button>
             <h2 class="maps-title" id="maps-title" data-i18n="pickCourse">Pick a course</h2>
+            <button id="btn-online" class="btn btn-small btn-online" data-i18n="online">Play online</button>
           </header>
           <div class="map-cards" id="map-cards" role="radiogroup"></div>
           <div class="difficulty" id="difficulty" role="radiogroup" aria-label="Difficulty"></div>
@@ -262,7 +239,6 @@
           </div>
         </div>
         <div class="burn-vignette" id="burn-vignette"></div>
-        <div class="hud-marks" id="hud-marks"></div>
         <div class="hud-lock" id="hud-lock">
           <div class="lock-vignette" id="lock-vignette"></div>
           <div class="lock-banner" data-i18n="missileLock"></div>

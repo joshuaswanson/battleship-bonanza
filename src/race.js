@@ -11,7 +11,6 @@ import { ACCEL, ARMOR_SPEED, BANK_MARGIN, BASE_SPEED, BRAKE, CIRCLE_OFFSET, COAS
 import { Boat } from './race/boat.js';
 import { vehicleOf } from './vehicles.js';
 import { DIFFICULTIES } from './difficulty.js';
-import { carrierSpeed } from './ctf.js';
 import * as machinegun from './race/attachments/machinegun.js';
 import * as missiles from './race/attachments/missiles.js';
 import * as mines from './race/attachments/mines.js';
@@ -42,7 +41,7 @@ const LAYER_FREE = new Set(['mine', 'missile', 'fire', 'propane']);
 export class Race {
   actions = Object.assign({}, ...MODULES.map((m) => m.actions ?? {}));
 
-  constructor({ scene, track, fx, sfx, defs, shores = [], solid = null, raycast = null, chopper = null, hazards = null, ground = null, mode = null, attract = false, laps = LAPS, difficulty = DIFFICULTIES.normal }) {
+  constructor({ scene, track, fx, sfx, defs, shores = [], solid = null, raycast = null, chopper = null, hazards = null, ground = null, attract = false, laps = LAPS, difficulty = DIFFICULTIES.normal }) {
     this.difficulty = difficulty;
     this.shores = shores;
     this.solid = solid;
@@ -55,14 +54,13 @@ export class Race {
     if (chopper) chopper.onShatter = (tree, dir) => this.shatterIce(tree, dir);
     this.hazards = hazards;
     this.ground = ground;
-    this.mode = mode;
     this.blasts = [];
     this.scene = scene;
     this.track = track;
     this.fx = fx;
     this.sfx = sfx;
     this.attract = attract;
-    this.laps = attract || mode ? Infinity : laps;
+    this.laps = attract ? Infinity : laps;
     this.vehicle = vehicleOf(track);
     this.layered = !!track.river?.land?.layered;
     this.boats = defs.map((def, i) => new Boat(def, i, scene, this.vehicle));
@@ -97,8 +95,7 @@ export class Race {
 
     this.features = new TrackFeatures(scene, track, fx, sfx);
     this.wakes = new Wakes(scene, fx.water);
-    if (mode) mode.reset(this);
-    else this.placeGrid();
+    this.placeGrid();
     hazards?.reset(this);
   }
 
@@ -173,11 +170,10 @@ export class Race {
     this.features.update(this, dt, this.time);
     this.tireMarks?.update(this.boats, this.time);
     this.hazards?.play(this, dt);
-    this.mode?.play(this, dt);
     this.blasts.length = 0;
     for (const b of this.boats) this.updateVisual(b, dt);
     this.wakes.update(this.boats, this.time);
-    if (!this.mode) this.updateStandings();
+    this.updateStandings();
   }
 
   updateBoat(b, dt) {
@@ -226,7 +222,6 @@ export class Race {
     if (b.boost > 0) max *= 1.3;
     if (b.air?.jet) max *= 1.15;
     if (b.stun > 0) max *= 0.5;
-    if (b.flag) max *= carrierSpeed(b.flag, this.time);
     if (this.isTethered(b)) max *= 0.8;
     if (b.offCourse > 0) max *= OFF_COURSE_SPEED;
     const onLand = t.onLand(b.trackS);
@@ -315,10 +310,7 @@ export class Race {
       if (b.orbit.t >= b.orbit.dur) b.orbit = null;
     }
 
-    if (this.mode) {
-      this.collideShores(b);
-      this.mode.confine(this, b);
-    } else if (!this.hazards?.carry?.(this, b, dt)) this.followCourse(b, dt, fx, fz);
+    if (!this.hazards?.carry?.(this, b, dt)) this.followCourse(b, dt, fx, fz);
   }
 
   followCourse(b, dt, fx, fz) {
@@ -425,7 +417,6 @@ export class Race {
   }
 
   respawnSpot(b) {
-    if (this.mode) return this.mode.spawnSpot(b);
     const custom = this.hazards?.respawnSpot?.(this, b);
     if (custom) return custom;
     const t = this.track;
@@ -553,12 +544,7 @@ export class Race {
     }
   }
 
-  allied(a, o) {
-    return !!this.mode && a !== o && a.team === o.team;
-  }
-
   damage(target, amount, source, kind, { knockX = 0, knockZ = 0, spin = 0, stun = 0, launch = 0 } = {}) {
-    if (this.allied(source, target)) return false;
     if (!target.alive || target.invuln > 0 || (target.finished && !this.attract) || target.morphing || this.ceasefire) return false;
     if (source?.pos && source !== target && !LAYER_FREE.has(kind) && !this.sameLayer(source, target)) return false;
     const c = target.center();
@@ -670,7 +656,7 @@ export class Race {
 
   knockOut(b, source, kind) {
     b.hp = 0;
-    b.ko = KO_TIME + (this.mode?.respawnDelay ?? 0);
+    b.ko = KO_TIME;
     b.koTime = b.ko;
     b.stats.sunk++;
     b.crashed = false;
@@ -779,7 +765,6 @@ export class Race {
     this.features.dispose();
     this.wakes.dispose();
     this.tireMarks?.dispose();
-    this.mode?.dispose();
   }
 }
 

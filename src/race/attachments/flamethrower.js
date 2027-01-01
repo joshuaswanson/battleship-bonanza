@@ -19,7 +19,7 @@ export const methods = {
       b.flameRay = { x: origin.x, z: origin.z, dx: dir.x, dz: dir.z, time: this.time };
       const c = new THREE.Vector3();
       for (const o of this.boats) {
-        if (o === b || !o.alive || this.allied(b, o)) continue;
+        if (o === b || !o.alive) continue;
         o.center(c).sub(origin);
         const along = c.x * dir.x + c.z * dir.z;
         if (along < -1 || along > FLAME_REACH) continue;
@@ -77,7 +77,7 @@ export const methods = {
     this.sfx.play('boom', b.pos);
     for (const o of this.boats) if (o.isPlayer && Math.hypot(o.pos.x - c.x, o.pos.z - c.z) < 120) this.emit('blast', {}, o);
     for (const o of this.boats) {
-      if (o === b || !o.alive || this.allied(b, o)) continue;
+      if (o === b || !o.alive) continue;
       const dx = o.pos.x - b.pos.x;
       const dz = o.pos.z - b.pos.z;
       const d = Math.hypot(dx, dz);

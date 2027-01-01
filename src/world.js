@@ -310,7 +310,7 @@ export class Batcher {
   }
 }
 
-const NO_OUTLINE = new Set(['foam', 'clumpDark', 'clumpMid', 'clumpLight', 'willowCore', 'puntHull', 'caveRock', 'vineStem', 'reed', 'reedDark', 'reedStem']);
+const NO_OUTLINE = new Set(['foam', 'clumpDark', 'clumpMid', 'clumpLight', 'caveRock', 'vineStem']);
 let whiteToon = null;
 const WHITE_TOON = () => (whiteToon ??= toon(0xffffff));
 let vertexToon = null;
@@ -371,7 +371,7 @@ export function mat(x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
 }
 
 export const SPHERE = new THREE.SphereGeometry(1, 20, 14);
-export const LOW_SPHERE = new THREE.SphereGeometry(1, 12, 8);
+const LOW_SPHERE = new THREE.SphereGeometry(1, 12, 8);
 export const CYLINDER = new THREE.CylinderGeometry(1, 1, 1, 12);
 export const CONE = new THREE.ConeGeometry(1, 1, 14);
 export const ROCK = new THREE.DodecahedronGeometry(1, 0);
@@ -2290,7 +2290,6 @@ const BAY_COLORS = {
 };
 
 export function createWorld(scene, track) {
-  if (track.map.arena) return createBayArena(scene, track.map.arena);
   const site = track.map.whirlpool ? whirlpoolSite(track, mainlandEdge, cliffFace) : null;
   if (site) site.gullies = bayGullies(site);
   track.whirlpool = site;
@@ -2456,105 +2455,6 @@ export function createWorld(scene, track) {
         m.rotation.z = Math.cos(t * 1.1 + ph) * 0.12;
         if (m.userData.light) m.userData.light.visible = (t + ph) % 2 < 0.35;
       }
-    },
-  };
-}
-
-function createBayArena(scene, arena) {
-  const fog = new THREE.Fog(SKY_HORIZON, 480, 950);
-  const sky = createSky(BAY_SKY);
-  scene.add(sky);
-  scene.add(new THREE.HemisphereLight(0xe8f8ff, 0x3cc4d4, 1.4));
-  const sun = new THREE.DirectionalLight(0xfff0d8, 2.4);
-  sun.position.copy(SUN_DIR).multiplyScalar(100);
-  scene.add(sun);
-  const water = createWater({ lagoon: true });
-  scene.add(water.mesh);
-
-  const rand = mulberry32(20261028);
-  const batch = new Batcher();
-  batch.bay = true;
-  const shores = [];
-  const reach = (x, z) => Math.sqrt((x / arena.rx) ** 2 + (z / arena.rz) ** 2);
-  const tallest = Math.max(...arena.islands.map(([, , , height]) => height));
-  const specs = [];
-  for (const [x, z, radius, height] of arena.islands) {
-    const pillar = addPillar(batch, x, z, rand, { radius, height });
-    shores.push(pillar.blob);
-    if (height === tallest && x !== 0) specs.push(waterfallSpec(pillar, x, z, Math.atan2(-z, -x), rand));
-  }
-  const archRand = mulberry32(20261031);
-  for (const [x, z, heading, span] of arena.arches) shores.push(...addArchAt(batch, x, z, heading, span, archRand));
-  advance(rand, 5536);
-  for (const [bx, bz] of arena.bases) {
-    const out = Math.sign(bx) * (arena.rx + 34);
-    const home = addPillar(batch, out, bz, rand, { radius: 10, height: 36, plants: 0.5 });
-    addLighthouse(batch, home.top.x, home.top.z, home.top.y);
-  }
-  const wall = [];
-  for (let a = 0; a < Math.PI * 2; ) {
-    const radius = 9 + rand() * 9;
-    const ex = Math.cos(a) * arena.rx;
-    const ez = Math.sin(a) * arena.rz;
-    const nx = ex / arena.rx ** 2;
-    const nz = ez / arena.rz ** 2;
-    const nl = Math.hypot(nx, nz);
-    const x = ex + (nx / nl) * (radius + 1);
-    const z = ez + (nz / nl) * (radius + 1);
-    if (z < mainlandEdge(x) - radius - 14) {
-      addPillar(batch, x, z, rand, { radius, height: 12 + radius * (1.6 + rand() * 1.4) });
-      wall.push({ x, z, r: radius });
-    }
-    a += (radius * 1.5) / Math.hypot(arena.rx * Math.sin(a), arena.rz * Math.cos(a));
-  }
-  for (let gx = -560; gx <= 560; gx += 42) {
-    for (let gz = -500; gz <= 580; gz += 42) {
-      const x = gx + (rand() - 0.5) * 34;
-      const z = gz + (rand() - 0.5) * 34;
-      if (rand() < 0.55) continue;
-      const radius = 5 + rand() * 12;
-      if (reach(x, z) < 1 + (radius + 30) / arena.rz) continue;
-      if (z > mainlandEdge(x) - radius - 14) continue;
-      if (wall.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + radius + 4)) continue;
-      addPillar(batch, x, z, rand, { radius, height: 14 + radius * (1.8 + rand() * 1.6) });
-      wall.push({ x, z, r: radius });
-    }
-  }
-  addFarIslands(batch, rand);
-  addMainland(batch, rand);
-  const waterfalls = createWaterfalls(specs, rand);
-  scene.add(waterfalls.group);
-
-  water.setShores(shores);
-
-  const scenery = new THREE.Group();
-  const chunks = batch.build(scenery, 0.12, BAY_COLORS);
-  scene.add(scenery);
-
-  const clouds = addCumulus(scene, rand, 20);
-  const gulls = addGulls(scene, rand, 9);
-
-  return {
-    fog,
-    water,
-    sun,
-    islands: arena.islands.map(([x, z, r]) => ({ x, z, r })),
-    shores,
-    solid(p) {
-      if (p.z > mainlandEdge(p.x) && p.y < 70) return new THREE.Vector3(0, 0, -1);
-      return ellipseHit(shores, p);
-    },
-    stacks: [],
-    update(t, dt, camera) {
-      water.update(t);
-      cullChunks(chunks, camera, fog.far);
-      sky.position.copy(camera.position);
-      for (const cloud of clouds) {
-        cloud.position.x += cloud.userData.speed * dt;
-        if (cloud.position.x > 1100) cloud.position.x = -1100;
-      }
-      flyGulls(gulls, t);
-      waterfalls.update(t, camera);
     },
   };
 }

@@ -9,7 +9,7 @@ import { alpineGround } from './groundShader.js';
 import { LIFT_HANG, LIFT_LANES, SKI_CLIMB } from './track.js';
 import { LANDMARK_COLORS, castle, coveredBridge, waterTower, buildSteamer, chalet, lakeDock } from './alpsLandmarks.js';
 
-export const ALPS_COLORS = {
+const ALPS_COLORS = {
   ...COLORS,
   ...FLORA_COLORS,
   ...LANDMARK_COLORS,
@@ -178,7 +178,7 @@ function placer(batch) {
   };
 }
 
-export function church(batch, x, y, z, yaw) {
+function church(batch, x, y, z, yaw) {
   const put = placer(batch);
   const o = new THREE.Vector3(x, y, z);
   put('stoneDark', BOX, o, yaw, 0, -1.5, -4, 10, 3, 22);

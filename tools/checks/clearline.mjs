@@ -6,7 +6,7 @@ import { MAPS } from '../../src/maps.js';
 import { ellipseHit } from '../../src/terrain.js';
 import { Collider } from '../../src/collider.js';
 
-const BUILDERS = { bay: ['world', 'createWorld'], jungle: ['jungle', 'createJungle'], frozen: ['frozen', 'createFrozen'], volcano: ['volcano', 'createVolcano'], alps: ['alps', 'createAlps'], venice: ['venice', 'createVenice'], canyon: ['canyon', 'createCanyon'], docks: ['docks', 'createDocks'], tuebingen: ['tuebingen', 'createTuebingen'] };
+const BUILDERS = { bay: ['world', 'createWorld'], jungle: ['jungle', 'createJungle'], frozen: ['frozen', 'createFrozen'], volcano: ['volcano', 'createVolcano'], alps: ['alps', 'createAlps'], venice: ['venice', 'createVenice'], canyon: ['canyon', 'createCanyon'], docks: ['docks', 'createDocks'] };
 const EYE = 1.2;
 
 async function sceneryRaycast(group, world) {

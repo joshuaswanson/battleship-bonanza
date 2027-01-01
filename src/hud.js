@@ -3,8 +3,6 @@ import { ITEMS, iconSvg } from './items.js';
 import { t, ordinal, itemName } from './i18n.js';
 import { MAX_HP } from './race.js';
 import { COUNT_LAND } from './audio.js';
-import { TEAMS, CAPTURES_TO_WIN } from './ctf.js';
-import { pointLetter } from './controlPoints.js';
 
 const written = new WeakMap();
 function changed(el, key, value) {
@@ -35,10 +33,6 @@ export function formatTime(seconds) {
 
 const $ = (id) => document.getElementById(id);
 
-const MARK_ICONS = {
-  flag: '<svg viewBox="0 0 24 24"><path d="M7 3v18" stroke="#0E2A47" stroke-width="2.6" stroke-linecap="round"/><path d="M8 4h11l-3.2 4.2L19 12.5H8z" fill="#fff" stroke="#0E2A47" stroke-width="2" stroke-linejoin="round"/></svg>',
-  base: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="#fff" stroke-width="3.2"/><circle cx="12" cy="12" r="3.2" fill="#fff"/></svg>',
-};
 const SEEK_FOLLOW = 5.5;
 const SEEK_SETTLE = 10;
 const SEEK_JOLT = 360;
@@ -51,8 +45,6 @@ export class Hud {
     this.lockVignette = $('lock-vignette');
     this.burnVignette = $('burn-vignette');
     this.lockArrow = $('lock-arrow');
-    this.marksEl = $('hud-marks');
-    this.marks = [];
     this.lockPhase = 0;
     this.lockBeep = 0;
     this.root = $('hud');
@@ -84,9 +76,7 @@ export class Hud {
   setTrack(track) {
     this.track = track;
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    const arena = track.map.arena;
-    if (arena) [minX, maxX, minZ, maxZ] = [-arena.rx, arena.rx, -arena.rz, arena.rz];
-    for (let i = 0; i < track.total && !arena; i++) {
+    for (let i = 0; i < track.total; i++) {
       if (i === track.N) i = 2 * track.N;
       if (i >= track.total) break;
       minX = Math.min(minX, track.px[i]);
@@ -123,9 +113,6 @@ export class Hud {
     this.center.textContent = '';
     setText(this.warn, '');
     this.of.textContent = t('of', { n: race.boats.length });
-    this.root.classList.toggle('ctf', !!race.mode);
-    this.buildMarks(race);
-    this.lastScore = '';
     this.slotsEl.innerHTML = `<div class="ability hull-row">
           <i class="hull-dot"></i>
           <div class="ability-body">
@@ -150,7 +137,7 @@ export class Hud {
     this.slots = [];
     for (const el of this.slotsEl.querySelectorAll('.ability[data-slot]')) this.slots[Number(el.dataset.slot)] = el;
     this.barsEl.innerHTML = race.boats
-      .map((b) => `<div class="boat-bar"><span class="boat-bar-name"${race.mode ? ` style="color:${hex(TEAMS[b.team].color)}"` : ''}>${b.name}</span><div class="boat-bar-track"><div class="boat-bar-fill"></div></div></div>`)
+      .map((b) => `<div class="boat-bar"><span class="boat-bar-name">${b.name}</span><div class="boat-bar-track"><div class="boat-bar-fill"></div></div></div>`)
       .join('');
     this.bars = [...this.barsEl.children].map((el) => {
       el.style.display = 'none';
@@ -251,29 +238,6 @@ export class Hud {
       case 'finish':
         this.pop(t('youFinished', { place: ordinal(e.place), n: e.place }), 'go');
         break;
-      case 'flagTaken': {
-        const player = this.race.player;
-        if (e.by === player) this.pop(t('ctf_youHaveIt'), 'go');
-        else if (e.team === player.team) this.pop(t('ctf_ourFlagTaken'), 'ko');
-        break;
-      }
-      case 'flagNeeded':
-        if (e.by === this.race.player) this.pop(t('ctf_needFlag'), 'ko');
-        break;
-      case 'flagCaptured':
-        this.pop(t(e.team === this.race.player.team ? 'ctf_weScored' : 'ctf_theyScored'), e.team === this.race.player.team ? 'go' : 'ko');
-        break;
-      case 'overtime':
-        this.pop(t('ctf_overtime'), 'ko');
-        break;
-      case 'pointCaptured': {
-        const ours = e.team === this.race.player.team;
-        this.pop(t(ours ? 'cp_won' : 'cp_lost', { p: e.letter }), ours ? 'go' : 'ko');
-        break;
-      }
-      case 'matchEnd':
-        this.pop(t(e.winner === this.race.player.team ? 'ctf_win' : 'ctf_lose'), e.winner === this.race.player.team ? 'go' : 'ko');
-        break;
       case 'feed':
         this.addFeed(e);
         break;
@@ -292,19 +256,13 @@ export class Hud {
   update(race, camera, dt) {
     const p = race.player;
     if (!p) return;
-    if (race.mode) {
-      this.updateScore(race.mode);
-      this.updateMarks(race, camera);
+    if (p.place !== this.lastPlace) {
+      this.place.textContent = ordinal(p.place);
+      this.bumpPlace();
+      this.lastPlace = p.place;
     }
-    else {
-      if (p.place !== this.lastPlace) {
-        this.place.textContent = ordinal(p.place);
-        this.bumpPlace();
-        this.lastPlace = p.place;
-      }
-      setText(this.lap, p.finished ? t('finished') : t('lapOf', { n: p.lap, total: race.laps }));
-      setText(this.time, formatTime(p.finished ? p.finishTime : race.clock));
-    }
+    setText(this.lap, p.finished ? t('finished') : t('lapOf', { n: p.lap, total: race.laps }));
+    setText(this.time, formatTime(p.finished ? p.finishTime : race.clock));
 
     p.items.forEach((id, i) => {
       const item = ITEMS[id];
@@ -441,35 +399,6 @@ export class Hud {
     this.place.classList.add('bump');
   }
 
-  updateScore(ctf) {
-    if (ctf.kind === 'cp') return this.updatePoints(ctf);
-    const score = ctf.score.join(':');
-    if (score !== this.lastScore) {
-      this.place.innerHTML = ctf.score.map((n, team) => `<span class="score-team" style="--team:${hex(TEAMS[team].color)}">${n}</span>`).join('<span class="score-sep">:</span>');
-      if (this.lastScore) this.bumpPlace();
-      this.lastScore = score;
-    }
-    setText(this.lap, ctf.overtime ? t('ctf_suddenDeath') : t('ctf_firstTo', { n: CAPTURES_TO_WIN }));
-    setText(this.time, formatTime(Math.max(0, ctf.clock)));
-  }
-
-  updatePoints(cp) {
-    const me = this.race.player.team;
-    const sign = cp.points.map((p) => `${p.owner}${p.capper}${Math.round(p.progress * 20)}${p.contested ? 1 : 0}`).join();
-    if (sign !== this.lastScore) {
-      const color = (team) => (team === null ? '#E9EDF2' : hex(TEAMS[team].color));
-      this.place.innerHTML = `<span class="cp-row">${cp.points
-        .map((p) => `<span class="cp-pill${p.contested ? ' contested' : ''}" style="--own:${color(p.owner)};--cap:${color(p.capper)};--p:${Math.round(p.progress * 100)}%">${pointLetter(p.index)}</span>`)
-        .join('')}</span>`;
-      this.lastScore = sign;
-    }
-    const threat = cp.target(1 - me);
-    const held = threat >= 0 && cp.points[threat].owner === me && cp.points[threat].progress > 0 && cp.points[threat].capper === 1 - me;
-    const aim = cp.target(me);
-    setText(this.lap, held ? t('cp_hold', { p: pointLetter(threat) }) : aim >= 0 ? t('cp_take', { p: pointLetter(aim) }) : '');
-    setText(this.time, formatTime(Math.max(0, cp.clock)));
-  }
-
   updateBars(race, camera) {
     race.boats.forEach((b, i) => {
       const bar = this.bars[i];
@@ -490,78 +419,6 @@ export class Hud {
       setWidth(bar.fill, hp);
       setLevel(bar.fill, hp);
     });
-  }
-
-  buildMarks(race) {
-    this.marksEl.innerHTML = '';
-    this.marks = [];
-    if (!race.mode) return;
-    const me = race.player.team;
-    const kinds = race.mode.kind === 'cp' ? [['point', 0], ['point', 1]] : [['flag', 1 - me], ['flag', me], ['base', me], ['base', 1 - me]];
-    for (const [kind, team] of kinds) {
-      const el = document.createElement('div');
-      el.className = `mark mark-${kind}${team === me ? ' mine' : ''}`;
-      el.style.setProperty('--team', hex(TEAMS[team].color));
-      el.innerHTML = `<i class="mark-arrow"></i><span class="mark-icon">${MARK_ICONS[kind === 'point' ? 'base' : kind]}</span><em class="mark-dist"></em>`;
-      this.marksEl.append(el);
-      this.marks.push({ el, kind, team, dist: el.querySelector('.mark-dist'), arrow: el.querySelector('.mark-arrow'), shown: '' });
-    }
-  }
-
-  updateMarks(race, camera) {
-    const ctf = race.mode;
-    const me = race.player;
-    const w = innerWidth;
-    const h = innerHeight;
-    for (const mark of this.marks) {
-      const flag = ctf.flags[mark.team];
-      const base = ctf.bases[mark.team];
-      let x = base.x;
-      let z = base.z;
-      let visible = !race.attract && race.state === 'racing';
-      if (mark.kind === 'point') {
-        const aim = mark.team === 0 ? ctf.target(me.team) : ctf.target(1 - me.team);
-        const p = ctf.points[aim];
-        visible &&= !!p && (mark.team === 0 || p.owner === me.team) && Math.hypot(p.x - me.pos.x, p.z - me.pos.z) > 30;
-        if (p) {
-          ({ x, z } = p);
-          const color = p.owner === null ? '#E9EDF2' : hex(TEAMS[p.owner].color);
-          if (mark.color !== color) {
-            mark.el.style.setProperty('--team', color);
-            mark.color = color;
-          }
-          mark.el.classList.toggle('mine', mark.team === 1);
-        }
-      } else if (mark.kind === 'flag') {
-        if (flag.state === 'carried' && flag.carrier) ({ x, z } = flag.carrier.pos);
-        else ({ x, z } = flag);
-        if (flag.carrier === me) visible = false;
-      } else if (flag.state === 'home') visible = false;
-      mark.el.classList.toggle('on', visible);
-      if (!visible) continue;
-      mark.el.classList.toggle('alert', mark.kind === 'flag' ? flag.state !== 'home' : mark.kind === 'point' && mark.team === 1 && ctf.points[ctf.target(1 - me.team)]?.capper === 1 - me.team);
-      const v = this.projected.set(x, 7, z).project(camera);
-      const behind = v.z > 1;
-      const inside = !behind && Math.abs(v.x) < 0.9 && Math.abs(v.y) < 0.86;
-      const meters = String(Math.round(Math.hypot(x - me.pos.x, z - me.pos.z)));
-      if (mark.shown !== meters) {
-        mark.dist.textContent = `${meters} m`;
-        mark.shown = meters;
-      }
-      mark.el.classList.toggle('edge', !inside);
-      if (inside) {
-        mark.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px)`;
-        continue;
-      }
-      let sx = behind ? -v.x : v.x;
-      let sy = behind ? -v.y : v.y;
-      if (Math.abs(sx) < 0.02 && Math.abs(sy) < 0.02) sy = -1;
-      const angle = Math.atan2(-sy * h, sx * w);
-      const px = w / 2 + Math.cos(angle) * w * 0.45;
-      const py = h * 0.45 + Math.sin(angle) * h * 0.34;
-      mark.el.style.transform = `translate(${px}px, ${py}px)`;
-      mark.arrow.style.transform = `rotate(${angle}rad)`;
-    }
   }
 
   updateLock(race, camera, dt) {
@@ -726,7 +583,7 @@ export class Hud {
       if (b !== me && b.has('camo')) continue;
       const [x, y] = this.toMap(b.pos.x, b.pos.z);
       ctx.globalAlpha = b.alive ? 1 : 0.4;
-      ctx.fillStyle = hex(race.mode ? TEAMS[b.team].color : b.color);
+      ctx.fillStyle = hex(b.color);
       ctx.strokeStyle = '#0E2A47';
       ctx.lineWidth = 2.5;
       if (b === me) {
@@ -750,41 +607,6 @@ export class Hud {
       }
     }
     ctx.globalAlpha = 1;
-    if (race.mode) for (const flag of race.mode.flags) this.drawFlag(flag);
-    if (race.mode?.points) for (const point of race.mode.points) this.drawPoint(point);
-  }
-
-  drawPoint(point) {
-    const { ctx } = this;
-    const [x, y] = this.toMap(point.x, point.z);
-    ctx.fillStyle = point.owner === null ? '#E9EDF2' : hex(TEAMS[point.owner].color);
-    ctx.strokeStyle = '#0E2A47';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(x, y, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#0E2A47';
-    ctx.font = '900 10px "Saira Condensed", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(pointLetter(point.index), x, y + 1);
-  }
-
-  drawFlag(flag) {
-    const { ctx } = this;
-    const [x, y] = this.toMap(flag.x, flag.z);
-    ctx.fillStyle = hex(TEAMS[flag.team].color);
-    ctx.strokeStyle = '#0E2A47';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(x - 1, y + 2);
-    ctx.lineTo(x - 1, y - 14);
-    ctx.lineTo(x + 10, y - 9);
-    ctx.lineTo(x - 1, y - 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
   }
 
   drawMapBase(race, w) {
@@ -819,30 +641,9 @@ export class Hud {
         ctx.fill();
       }
     };
-    const arena = track.map.arena;
-    if (arena) {
-      const [cx, cy] = this.toMap(0, 0);
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, arena.rx * this.mapScale, arena.rz * this.mapScale, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#7FE6EE';
-      ctx.strokeStyle = '#0E2A47';
-      ctx.lineWidth = 6;
-      ctx.stroke();
-      ctx.fill();
-      ctx.fillStyle = '#0E2A47';
-      const shapes = arena.obstacles ?? arena.islands.map(([x, z, r]) => [x, z, r, r, 0]);
-      for (const [x, z, rx, rz, rot] of shapes) {
-        const [ix, iy] = this.toMap(x, z);
-        ctx.beginPath();
-        ctx.ellipse(ix, iy, Math.max(2.5, rx * this.mapScale), Math.max(2.5, rz * this.mapScale), -rot, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      band('#0E2A47', 6);
-      band('#7FE6EE', 0);
-    }
-
-    const marks = race.mode ? race.mode.bases.map((base) => [base.x, base.z, hex(TEAMS[base.team].color), 9]) : [[track.px[0], track.pz[0], '#FFFFFF', 4]];
+    band('#0E2A47', 6);
+    band('#7FE6EE', 0);
+    const marks = [[track.px[0], track.pz[0], '#FFFFFF', 4]];
     for (const [x, z, color, r] of marks) {
       const [sx, sy] = this.toMap(x, z);
       ctx.fillStyle = color;

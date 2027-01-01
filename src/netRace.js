@@ -305,7 +305,6 @@ export class Streamer {
       sounds: this.sounds,
       events: this.events,
       hazards: race.hazards?.snapshot() ?? null,
-      mode: race.mode?.snapshot() ?? null,
     };
     if (this.frames++ % 10 === 0) out.stats = race.boats.map((b) => b.stats);
     this.calls = [];
@@ -342,7 +341,7 @@ export class Mirror {
 
   push(f) {
     for (const key of ['nodes', 'masks', 'statusAt']) f[key] = new Uint16Array(f[key].buffer ?? f[key]);
-    for (const key of ['values', 'rest', 'status', 'bullets', 'hazards', 'mode']) if (f[key]) f[key] = new Float32Array(f[key].buffer ?? f[key]);
+    for (const key of ['values', 'rest', 'status', 'bullets', 'hazards']) if (f[key]) f[key] = new Float32Array(f[key].buffer ?? f[key]);
     for (const item of f.loose) {
       for (const key of ['d', 'line', 'rope']) if (item[key]) item[key] = new Float32Array(item[key].buffer ?? item[key]);
     }
@@ -408,7 +407,6 @@ export class Mirror {
     this.poseLoose(a, b, k);
     this.poseBullets(a);
     if (a.hazards) race.hazards?.restore(a.hazards, race.time);
-    if (a.mode) race.mode?.restore(a.mode);
     race.whitecaps(dt);
     for (const boat of race.boats) {
       for (const sp of boat.model.spinners) sp.mesh.rotation[sp.axis] += sp.speed * dt;

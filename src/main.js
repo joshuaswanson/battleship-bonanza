@@ -8,9 +8,6 @@ import * as THREE from 'three';
 import { createTrack } from './track.js';
 import { createWorld, buildBudget, detail } from './world.js';
 import { MAPS } from './maps.js';
-import { ARENAS } from './arenas.js';
-import { CaptureTheFlag, TEAMS } from './ctf.js';
-import { ControlPoints } from './controlPoints.js';
 import { Recorder, Replay } from './replay.js';
 import { Hints } from './hints.js';
 import { Director } from './director.js';
@@ -139,20 +136,9 @@ const BUILDERS = {
   midway: () => import('./midway.js').then((m) => m.createMidway),
   canyon: () => import('./canyon.js').then((m) => m.createCanyon),
   docks: () => import('./docks.js').then((m) => m.createDocks),
-  tuebingen: () => import('./tuebingen.js').then((m) => m.createTuebingen),
 };
 
-const ARENA_BUILDERS = {
-  fjord: () => import('./arenaAlps.js').then((m) => m.createAlpineArena),
-  lagoon: () => import('./arenaJungle.js').then((m) => m.createJungleArena),
-  harbor: () => import('./arenaHarbor.js').then((m) => m.createHarborArena),
-};
-
-const TEAM_MODES = { ctf: CaptureTheFlag, cp: ControlPoints };
-const SHOW_TEAM_MODES = import.meta.env.DEV && new URLSearchParams(location.search).has('all');
-const HIDDEN_MAPS = SHOW_TEAM_MODES ? [] : ['tuebingen'];
-const isArena = (key) => key.split(':')[0] in TEAM_MODES;
-const mapOf = (key) => (isArena(key) ? ARENAS[key.split(':')[1]] : MAPS[key]);
+const mapOf = key => Object.hasOwn(MAPS, key) ? MAPS[key] : null;
 
 function prepareVenue(key) {
   if (venues[key]) return Promise.resolve(venues[key]);
@@ -162,7 +148,7 @@ function prepareVenue(key) {
     group.matrixWorldAutoUpdate = false;
     const map = mapOf(key);
     const track = createTrack(map);
-    const builder = isArena(key) ? ARENA_BUILDERS[map.id] : BUILDERS[map.id];
+    const builder = BUILDERS[map.id];
     const world = builder ? await (await builder())(group, track, fx) : createWorld(group, track, fx);
     scene.add(group);
     venues[key] = { track, world, group };
@@ -212,17 +198,16 @@ function useVenue(id) {
 
 function dropOtherVenues(keep) {
   for (const id of Object.keys(venues)) {
-    if (id === keep || (id === 'bay' && isArena(keep))) continue;
+    if (id === keep) continue;
     disposeVenue(id);
   }
 }
 
 function pickMap(attract) {
-  if (import.meta.env.DEV && window.__bb?.map) return window.__bb.map;
+  if (import.meta.env.DEV && mapOf(window.__bb?.map)) return window.__bb.map;
   if (attract) return venues.bay ? 'bay' : currentKey;
-  if (setup.mode in TEAM_MODES) return `${setup.mode}:${ARENAS[setup.arena] ? setup.arena : Object.keys(ARENAS)[0]}`;
   if (MAPS[setup.map]) return setup.map;
-  const ids = Object.keys(MAPS).filter((id) => !HIDDEN_MAPS.includes(id));
+  const ids = Object.keys(MAPS);
   return ids[Math.floor(Math.random() * ids.length)];
 }
 
@@ -235,8 +220,9 @@ function loadSetup() {
   return { name: 'Sea Biscuit', color: PAINTS[0].value, items: ['machinegun', 'jetpack'] };
 }
 const setup = loadSetup();
-if (!SHOW_TEAM_MODES) setup.mode = 'race';
-if (HIDDEN_MAPS.includes(setup.map)) setup.map = 'random';
+delete setup.mode;
+delete setup.arena;
+if (setup.map !== 'random' && !mapOf(setup.map)) setup.map = 'random';
 if (!DIFFICULTIES[setup.difficulty]) setup.difficulty = 'normal';
 const saveSetup = () => localStorage.setItem('bb-setup', JSON.stringify(setup));
 
@@ -268,13 +254,8 @@ function makeDefs(player) {
   return defs;
 }
 
-function makeTeams(player) {
-  let allies = 0;
-  return makeDefs(player).map((def) => ({ ...def, team: def.isPlayer || allies++ < 2 ? 0 : 1 }));
-}
-
 const HUMAN_SLOTS = [3, 2, 4, 1, 5, 0];
-function onlineDefs(players, ctf) {
+function onlineDefs(players) {
   const used = new Set();
   const paints = PAINTS.map((p) => p.value);
   const humans = players.map((h) => {
@@ -287,15 +268,11 @@ function onlineDefs(players, ctf) {
   const loadouts = dealLoadouts(6 - humans.length, setup.items);
   const defs = Array(6);
   humans.forEach((h, k) => {
-    defs[HUMAN_SLOTS[k]] = { name: h.name, color: h.color, items: [...h.items], isPlayer: true, peer: h.peer, team: ctf ? k % 2 : undefined };
+    defs[HUMAN_SLOTS[k]] = { name: h.name, color: h.color, items: [...h.items], isPlayer: true, peer: h.peer };
   });
-  const size = [0, 0];
-  for (const d of defs) if (d && ctf) size[d.team]++;
   for (let i = 0; i < 6; i++) {
     if (defs[i]) continue;
-    const team = ctf ? (size[0] <= size[1] ? 0 : 1) : undefined;
-    if (ctf) size[team]++;
-    defs[i] = { name: names.pop(), color: colors.pop() ?? paints[i], items: loadouts.pop(), team };
+    defs[i] = { name: names.pop(), color: colors.pop() ?? paints[i], items: loadouts.pop() };
   }
   return defs;
 }
@@ -334,14 +311,12 @@ function newRace(attract, map = pickMap(attract), given = null, guest = false) {
   fx.decals.clear();
   useVenue(map);
   current.world.chopper?.reset();
-  const ctf = isArena(map) ? new TEAM_MODES[map.split(':')[0]]({ scene, track: current.track }) : null;
-  const dealt = given ?? (ctf ? makeTeams(setup) : makeDefs(attract ? null : setup));
-  const defs = ctf ? dealt.map((def) => ({ ...def, color: TEAMS[def.team].color })) : dealt;
-  race = new Race({ scene, track: current.track, fx, sfx: attract ? SILENT : sfx, shores: current.world.shores, solid: current.world.solid, raycast: current.world.raycast ?? null, chopper: current.world.chopper ?? null, hazards: current.world.hazards ?? null, ground: current.world.ground ?? null, mode: ctf, defs, attract, difficulty: DIFFICULTIES[attract || given ? 'normal' : setup.difficulty] });
+  const defs = given ?? makeDefs(attract ? null : setup);
+  race = new Race({ scene, track: current.track, fx, sfx: attract ? SILENT : sfx, shores: current.world.shores, solid: current.world.solid, raycast: current.world.raycast ?? null, chopper: current.world.chopper ?? null, hazards: current.world.hazards ?? null, ground: current.world.ground ?? null, defs, attract, difficulty: DIFFICULTIES[attract || given ? 'normal' : setup.difficulty] });
   ghost?.dispose();
   ghost = null;
   ghostRecorder = null;
-  if (!attract && !given && !ctf && race.player) {
+  if (!attract && !given && race.player) {
     ghostRecorder = new GhostRecorder(race.player);
     const saved = ghostsOn() ? loadGhost(map) : null;
     if (saved) ghost = new Ghost(scene, saved, race.vehicle);
@@ -378,7 +353,7 @@ function endReplay() {
   $('btn-replay').focus();
 }
 
-const screens = ['screen-title', 'screen-howto', 'screen-settings', 'screen-credits', 'screen-loadout', 'screen-modes', 'screen-maps', 'screen-lobby', 'screen-pause', 'screen-results'];
+const screens = ['screen-title', 'screen-howto', 'screen-settings', 'screen-credits', 'screen-loadout', 'screen-maps', 'screen-lobby', 'screen-pause', 'screen-results'];
 function showScreen(id) {
   for (const s of screens) $(s).classList.toggle('hidden', s !== id);
   loadout.active = false;
@@ -407,7 +382,7 @@ function goLoadout() {
 
 const wipe = createWipe($('wipe'), sfx);
 
-const MAP_CHOICES = ['bay', 'jungle', 'canyon', 'frozen', 'docks', 'volcano', 'alps', 'venice', 'midway', 'tuebingen', 'random'].filter((id) => !HIDDEN_MAPS.includes(id));
+const MAP_CHOICES = ['bay', 'jungle', 'canyon', 'frozen', 'docks', 'volcano', 'alps', 'venice', 'midway', 'random'];
 const die = (pips, cls) => `<svg class="die ${cls}" viewBox="0 0 40 40"><rect x="3" y="3" width="34" height="34" rx="9" fill="#fff" stroke="#0E2A47" stroke-width="3.5"/>${pips.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.6" fill="#0E2A47"/>`).join('')}</svg>`;
 const DICE = die([[12, 12], [20, 20], [28, 28]], 'die-a') + die([[12, 12], [28, 12], [12, 28], [28, 28], [20, 20]], 'die-b');
 function renderDifficulty() {
@@ -430,35 +405,8 @@ function recordLine(id) {
   return `<p class="map-record">${medal}${record.best ? t('bestTime', { time: formatTime(record.best) }) : ''}</p>`;
 }
 
-function renderModes() {
-  renderDifficulty();
-  const ctf = setup.mode in TEAM_MODES;
-  $('maps-title').textContent = t(ctf ? 'pickArena' : 'pickCourse');
-  $('btn-go').textContent = t(ctf ? 'startMatch' : 'startRace');
-}
-
-function renderArenas() {
-  setup.arena = ARENAS[setup.arena] ? setup.arena : Object.keys(ARENAS)[0];
-  $('map-cards').classList.add('arenas');
-  $('map-cards').innerHTML = Object.keys(ARENAS).map((id, i) => `<button class="map-card" role="radio" data-arena="${id}" aria-checked="${setup.arena === id}" style="--i:${i}">
-      <div class="map-art" style="background-image:url('${import.meta.env.BASE_URL}maps/${id}.jpg')"></div>
-      <div class="map-text"><h3>${t(`map_${id}`)}</h3><p>${t(`arenaBlurb_${id}`)}</p></div>
-    </button>`).join('');
-  for (const card of document.querySelectorAll('.map-card')) {
-    card.addEventListener('click', () => {
-      setup.arena = card.dataset.arena;
-      saveSetup();
-      sfx.play('pick');
-      for (const c of document.querySelectorAll('.map-card')) c.setAttribute('aria-checked', String(c === card));
-    });
-    card.addEventListener('dblclick', () => wipe(startRace));
-  }
-}
-
 function renderMaps() {
-  renderModes();
-  if (setup.mode in TEAM_MODES) return renderArenas();
-  $('map-cards').classList.remove('arenas');
+  renderDifficulty();
   $('map-cards').innerHTML = MAP_CHOICES.map((id, i) => {
     const art = id === 'random' ? 'map-art random' : 'map-art';
     const tile = (map) => `background-image:url('${import.meta.env.BASE_URL}maps/${map}.jpg')`;
@@ -479,23 +427,10 @@ function renderMaps() {
   }
 }
 
-function goModes() {
+function goMaps() {
   if (!setup.items.every(Boolean)) return;
   if (session.role === 'guest') return goLobby();
-  if (!SHOW_TEAM_MODES) {
-    renderOnlineButton();
-    return goMaps();
-  }
-  setup.mode ??= 'race';
-  saveSetup();
-  mode = 'modes';
-  showScreen('screen-modes');
   renderOnlineButton();
-  renderModes();
-  document.querySelector(`.mode-card[data-mode="${setup.mode}"]`)?.focus();
-}
-
-function goMaps() {
   setup.map ??= 'random';
   saveSetup();
   mode = 'maps';
@@ -531,7 +466,7 @@ let loading = false;
 async function showLoading(key, ready) {
   const id = mapOf(key).id;
   $('loading-title').textContent = t(`map_${id}`);
-  $('loading-blurb').textContent = t(isArena(key) ? `arenaBlurb_${id}` : `mapBlurb_${id}`);
+  $('loading-blurb').textContent = t(`mapBlurb_${id}`);
   $('loading').classList.add('on');
   loading = true;
   buildBudget.ms = 40;
@@ -562,7 +497,7 @@ function pause(on) {
 function renderRecord() {
   const line = $('results-record');
   const p = race.player;
-  const solo = !session.active && !race.mode && p?.finished && MAPS[currentKey];
+  const solo = !session.active && p?.finished && MAPS[currentKey];
   line.classList.toggle('hidden', !solo);
   if (!solo) return;
   const result = saveResult(currentKey, setup.difficulty, p.finishOrder, p.finishTime);
@@ -631,20 +566,9 @@ $('btn-howto-close').addEventListener('click', () => {
   howtoOpener?.focus();
 });
 $('btn-back').addEventListener('click', () => wipe(goTitle));
-$('btn-start').addEventListener('click', () => wipe(goModes));
-$('btn-modes-back').addEventListener('click', () => wipe(goLoadout));
-$('btn-maps-back').addEventListener('click', () => wipe(SHOW_TEAM_MODES ? goModes : goLoadout));
-if (!SHOW_TEAM_MODES) document.querySelector('#screen-maps .maps-head').append($('btn-online'));
+$('btn-start').addEventListener('click', () => wipe(goMaps));
+$('btn-maps-back').addEventListener('click', () => wipe(goLoadout));
 $('btn-go').addEventListener('click', () => wipe(startRace));
-for (const art of document.querySelectorAll('[data-shot]')) art.style.backgroundImage = `url('${import.meta.env.BASE_URL}modes/${art.dataset.shot}.jpg')`;
-for (const card of document.querySelectorAll('.mode-card')) {
-  card.addEventListener('click', () => {
-    setup.mode = card.dataset.mode;
-    saveSetup();
-    sfx.play('pick');
-    wipe(goMaps);
-  });
-}
 let settingsOpener = null;
 function openSettings(opener) {
   settingsOpener = opener;
@@ -711,12 +635,10 @@ $('btn-change-map').addEventListener('click', () =>
 );
 
 function advanceMap() {
-  const ctf = setup.mode in TEAM_MODES;
-  if (!ctf && setup.map === 'random') return;
-  const ids = ctf ? Object.keys(ARENAS) : MAP_CHOICES.filter((id) => id !== 'random');
+  if (setup.map === 'random') return;
+  const ids = MAP_CHOICES.filter((id) => id !== 'random');
   const next = ids[(ids.indexOf(race.track.map.id) + 1) % ids.length];
-  if (ctf) setup.arena = next;
-  else setup.map = next;
+  setup.map = next;
 }
 $('btn-replay').addEventListener('click', () => wipe(startReplay));
 $('btn-replay-exit').addEventListener('click', () => wipe(endReplay));
@@ -827,7 +749,7 @@ async function startOnline() {
   saveSetup();
   const map = pickMap(false);
   sfx.nextRaceSong(map);
-  const defs = onlineDefs(online.players, isArena(map));
+  const defs = onlineDefs(online.players);
   const guests = [...session.guests.keys()].filter((peer) => defs.some((d) => d.peer === peer));
   online.waiting = new Set(guests);
   defs.forEach((d, i) => {
@@ -863,7 +785,7 @@ async function startOnline() {
 async function guestStart(msg) {
   const key = String(msg.key);
   if (!mapOf(key) || !Array.isArray(msg.defs) || msg.defs.length !== 6) return;
-  const defs = msg.defs.map((d, i) => ({ ...cleanBoat(d), isPlayer: !!d.isPlayer, local: i === msg.you, team: d.team === 0 || d.team === 1 ? d.team : undefined }));
+  const defs = msg.defs.map((d, i) => ({ ...cleanBoat(d), isPlayer: !!d.isPlayer, local: i === msg.you }));
   hints.stop();
   sfx.unlock();
   sfx.playMusic(null);
@@ -949,11 +871,10 @@ session.on('lost', () => {
 $('btn-online').addEventListener('click', () => wipe(goLobby));
 $('btn-lobby-back').addEventListener('click', () => {
   leaveRoom();
-  wipe(goModes);
+  wipe(goMaps);
 });
 $('btn-lobby-go').addEventListener('click', () => {
-  setup.mode ??= 'race';
-  wipe(goModes);
+  wipe(goMaps);
 });
 $('btn-host').addEventListener('click', async () => {
   if (session.active) return;
@@ -1038,7 +959,7 @@ function handleEvents() {
     if (e.type === 'lockShake') cam.bump(e.amount);
     if (e.type === 'warp') cam.lift(e.dy);
     if (e.type === 'teleport') cam.snap = true;
-    if (e.type === 'finish' || e.type === 'matchEnd') resultsTimer = 3.5;
+    if (e.type === 'finish') resultsTimer = 3.5;
     if (e.type === 'go') sfx.playMusic('race');
   }
   race.events.length = 0;
@@ -1097,7 +1018,6 @@ function frame(now) {
     if (mode === 'race') hints.update(dt, race, state, pressed);
     fx.update(dt);
     current.world.update(time, dt, camera);
-    race.mode?.animate(time);
     if (current.world.events?.length) for (const e of current.world.events.splice(0)) worldEvent(e);
     if (resultsTimer > 0) {
       resultsTimer -= dt;

@@ -26,7 +26,7 @@ export function driveAI(race, b, dt) {
   if (ai.dodgeTime <= 0) ai.dodge *= Math.exp(-3 * dt);
 
   const look = Math.round((16 + Math.abs(b.speed) * 0.5) / track.spacing);
-  const target = race.mode ? dodged(race.mode.navigate(race, b, look), b, ai) : courseTarget(race, b, look);
+  const target = courseTarget(race, b, look);
   const desired = Math.atan2(target.x - b.pos.x, target.z - b.pos.z);
   const diff = wrapAngle(desired - b.heading);
 
@@ -38,7 +38,7 @@ export function driveAI(race, b, dt) {
   if (race.hazards) avoidHazards(race, b, ai);
   for (const heat of Object.values(b.heat)) if (heat.heat > 0.85) heat.trigger = false;
 
-  if (race.player && !race.attract && !b.isPlayer && !race.mode) {
+  if (race.player && !race.attract && !b.isPlayer) {
     const gap = race.player.dist - b.dist;
     const { pace, catchUp } = race.difficulty;
     b.skill = ai.base * pace * clamp(1 + gap / 1000, catchUp[0], catchUp[1]);
@@ -65,14 +65,6 @@ function courseTarget(race, b, look) {
   const fork = track.forkNear(b.trackIdx) ?? track.forkNear(idx);
   if (fork && track.route[idx] === -1 && ai.routes?.[fork.id] === false) lane = fork.side > 0 ? Math.min(lane, -2) : Math.max(lane, 2);
   return track.point(idx, lane);
-}
-
-function dodged(target, b, ai) {
-  if (!ai.dodge) return target;
-  const dx = target.x - b.pos.x;
-  const dz = target.z - b.pos.z;
-  const len = Math.hypot(dx, dz) || 1;
-  return { x: target.x + (dz / len) * ai.dodge, z: target.z - (dx / len) * ai.dodge };
 }
 
 function chooseRoute(race, b, fork) {

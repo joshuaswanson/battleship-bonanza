@@ -32,8 +32,6 @@ export class Boat {
     this.items = def.items;
     this.isPlayer = !!def.isPlayer;
     this.isLocal = !!def.local;
-    this.team = def.team ?? null;
-    this.flag = null;
     this.model = buildBoat(def.color, def.items);
     this.form = vehicle ? new vehicle.Form(this.model, def.color) : null;
     this.vehicle = vehicle;
