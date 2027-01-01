@@ -19,7 +19,7 @@ export const EXACT_NOISE = /* glsl */ `
 const PAINT = /* glsl */ `
   varying vec3 vSpot;
   varying vec3 vFace;
-  varying vec3 vLand;
+  varying vec4 vLand;
   varying float vAlong;
   ${EXACT_NOISE}
   float crisp(float edge, float v) {
@@ -75,7 +75,7 @@ const ISLAND_PAINT = /* glsl */ `
   float mid = noise(vSpot.xz * 0.16 + 9.0);
   float small = noise(vSpot.xz * 0.7 + 31.0);
   float near = 1.0 - smoothstep(0.1, 0.5, fwidth(vSpot.x) + fwidth(vSpot.z));
-  float wall = abs(facing.x) > abs(facing.z) ? vSpot.z : vSpot.x + 500.0;
+  float wall = vLand.w < 34.0 ? vAlong : abs(facing.x) > abs(facing.z) ? vSpot.z : vSpot.x + 500.0;
   vec3 rock = basalt(wall, vSpot.y + 2.0 * coarse, 2.7, vec3(0.030, 0.026, 0.040), vec3(0.085, 0.074, 0.088), vec3(0.150, 0.130, 0.140));
 
   float patchy = coarse * 0.62 + mid * 0.38;
@@ -129,7 +129,7 @@ function painted(paint, options) {
   material.customProgramCacheKey = () => paint;
   material.onBeforeCompile = (shader) => {
     shader.vertexShader =
-      'attribute vec3 aLand;\nattribute float aAlong;\nvarying vec3 vSpot;\nvarying vec3 vFace;\nvarying vec3 vLand;\nvarying float vAlong;\n' +
+      'attribute vec4 aLand;\nattribute float aAlong;\nvarying vec3 vSpot;\nvarying vec3 vFace;\nvarying vec4 vLand;\nvarying float vAlong;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = position;\nvFace = normal;\nvLand = aLand;\nvAlong = aAlong;');
     shader.fragmentShader = PAINT + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n{${paint}}`);
   };
@@ -165,14 +165,16 @@ export async function volcanicGround(bounds, height, detailed, land, tick) {
   const info = [];
   const index = [];
   const known = new Map();
-  const out = [0, 0, 0];
+  const along = [];
+  const out = [0, 0, 0, 0, 0];
   const width = (cols - 1) * SPLIT + 1;
   const add = (x, y, z, dx, dz) => {
     const length = Math.hypot(dx, 1, dz);
     pos.push(x, y, z);
     nor.push(-dx / length, 1 / length, -dz / length);
     land(x, y, z, out);
-    info.push(out[0], out[1], out[2]);
+    info.push(out[0], out[1], out[2], out[3]);
+    along.push(out[4]);
     return pos.length / 3 - 1;
   };
   const vertex = (i, j) => {
@@ -215,7 +217,8 @@ export async function volcanicGround(bounds, height, detailed, land, tick) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  geometry.setAttribute('aLand', new THREE.Float32BufferAttribute(info, 3));
+  geometry.setAttribute('aLand', new THREE.Float32BufferAttribute(info, 4));
+  geometry.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1));
   geometry.setIndex(index);
   return new THREE.Mesh(geometry, painted(ISLAND_PAINT));
 }

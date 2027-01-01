@@ -29,7 +29,7 @@ export const BASE_COLORS = {
   emblem: 0xffb02e,
 };
 
-function kit(batch, trim, x, y, z, yaw) {
+export function kit(batch, trim, x, y, z, yaw) {
   const root = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
   const place = (target) => (key, geometry, lx, ly, lz, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => target.add(key, geometry, root.clone().multiply(mat(lx, ly, lz, sx, sy, sz, rx, ry, rz)));
   const put = place(batch);
@@ -45,7 +45,7 @@ function kit(batch, trim, x, y, z, yaw) {
   return { put, glow: place(trim), beam };
 }
 
-function hazardBand(k, lx, ly, lz, width, axisZ = false) {
+export function hazardBand(k, lx, ly, lz, width, axisZ = false) {
   const count = Math.max(3, Math.round(width / 3));
   const step = width / count;
   for (let n = 0; n < count; n++) {
@@ -60,7 +60,7 @@ function emblem(k, lx, ly, lz, size) {
   for (const stripe of [0.45, 0, -0.45]) k.glow('emblem', BOX, lx, ly + size * stripe, lz + 0.18, size * 0.7, size * 0.09, 0.1);
 }
 
-function lampPost(k, lx, ly, lz, h = 13, lean = 1) {
+export function lampPost(k, lx, ly, lz, h = 13, lean = 1) {
   k.put('steelDark', CYL, lx, ly + h / 2, lz, 0.28, h, 0.28);
   k.put('steelDark', BOX, lx, ly + h, lz + lean * 0.9, 0.4, 0.3, 2.2);
   k.glow('lit', BOX, lx, ly + h - 0.24, lz + lean * 1.5, 1, 0.2, 0.9);
@@ -383,5 +383,5 @@ export function buildBase(batch, trim, track, height, riverEnd) {
     TYPES[spot.type].build(k, 0.3);
   }
   for (const u of BRIDGES) bridge(batch, trim, track, u * riverEnd, track.level(u * riverEnd));
-  return (x, z) => spots.some((o) => Math.hypot(x - o.x, z - o.z) < Math.max(o.depth, o.width) * 0.75);
+  return { spots, occupied: (x, z) => spots.some((o) => Math.hypot(x - o.x, z - o.z) < Math.max(o.depth, o.width) * 0.75) };
 }

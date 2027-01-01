@@ -1185,7 +1185,7 @@ function createCumulus(rand) {
 
 const CLOUD_FLOOR = 235;
 
-function addCumulus(scene, rand, count) {
+export function addCumulus(scene, rand, count) {
   const clouds = [];
   for (let i = 0; i < count; i++) {
     const cloud = createCumulus(rand);

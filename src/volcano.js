@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { toon, mulberry32 } from './toon.js';
 import { groundHit } from './terrain.js';
 import { jungleClump } from './foliage.js';
-import { Batcher, cullChunks, slicer, COLORS, mat, ROCK, SPHERE, addPalm, trunkGeometry, createSky, createCloud, createArch, SUN_DIR } from './world.js';
-import { riverSurface, buildFalls } from './jungle.js';
+import { Batcher, cullChunks, slicer, COLORS, mat, ROCK, SPHERE, addPalm, trunkGeometry, createSky, addCumulus, createArch, SUN_DIR } from './world.js';
+import { riverSurface, buildFalls, addGiant, addBroadleaf, addBanana, addFern, JUNGLE_COLORS } from './jungle.js';
+import { createWaterfalls } from './waterfall.js';
+import { PROP_COLORS, cableCar, crystalCluster, doomsdayLaser, monorail, outfallPipe, placeSkull, riverQuays, searchlights, siloGate, skullBanners, sulfurVent } from './volcanoProps.js';
 import { createWater } from './water.js';
 import { BASE_COLORS, BRIDGES, buildBase } from './volcanoBase.js';
 import { noise, seaStrip, smooth } from './mapKit.js';
@@ -29,18 +31,23 @@ const LAVA_CARVE = 400;
 const LAVA_ENTRY = 9;
 const LAVA_FLOOR = 0.8;
 const FLOW_MARGIN = 14;
+const SIDE_FALLS = [[720, 1, false], [1010, -1, false], [1025, 1, true], [1225, -1, true], [1262, 1, false], [1375, -1, false], [1440, 1, true]];
+const SPRING = { s: 118, side: 1, scale: 19 };
 const BURN_CELL = 14;
 const DAY = { top: 0x2f86d8, horizon: SKY, hemiSky: 0xfff0e0, hemiGround: 0x5a6a50, hemi: 1.4, sun: 0xfff0dc, sunPower: 2.6 };
 const ASH = { top: 0x2b1c22, horizon: 0xa84e2c, hemiSky: 0xffd9c4, hemiGround: 0x4c2a26, hemi: 1.5, sun: 0xffb98c, sunPower: 2.4 };
 const BURNT_BARK = [new THREE.Color(0x151214), new THREE.Color(0x241d1e)];
 const PALETTE = {
   ...COLORS,
+  ...JUNGLE_COLORS,
   ...BASE_COLORS,
+  ...PROP_COLORS,
   basalt: 0x25232a,
   basaltLight: 0x3a373e,
   column: 0x57515b,
   columnLight: 0x77707a,
   columnDark: 0x403b46,
+  columnTop: 0x918995,
   ashCloud: 0x3c383c,
   ash: 0x7f7670,
   concrete: 0xb6b8ba,
@@ -390,17 +397,20 @@ function cliffBack(surface, track, i, side) {
   return track.point(i, side * (CANYON_HALF + 44));
 }
 
-function cliffGrid(surface, track, height, side, from, to) {
+const ALCOVE_HALF = 20;
+
+function cliffGrid(surface, track, height, side, from, to, alcoves) {
   const rows = 24;
   const grid = [];
   for (let s = from; s <= to + 0.1; s += CLIFF_STEP) {
     const i = track.wrap(Math.round(s / track.spacing));
     const back = cliffBack(surface, track, i, side);
     const top = Math.max(-6, height(back.x, back.z) + 0.8);
+    const alcove = alcoves.find((o) => o.side === side && Math.abs(o.s - s) <= ALCOVE_HALF + 0.1);
     const column = [];
     for (let k = 0; k <= rows; k++) {
       const y = -8 + ((top + 8) * k) / rows;
-      const p = track.point(i, side * cliffOut(s, side, y));
+      const p = track.point(i, side * (alcove && y < alcove.roof ? CANYON_HALF + alcove.depth : cliffOut(s, side, y)));
       column.push([p.x, y, p.z, s]);
     }
     const shelf = track.point(i, side * (Math.max(cliffOut(s, side, top), CANYON_HALF + 40) + 14));
@@ -442,7 +452,7 @@ function cliffMesh(grid, side, material) {
   return new THREE.Mesh(g, material);
 }
 
-function cliffVeins(grid, track, side, rand, material) {
+function cliffVeins(grid, track, side, rand, material, busy) {
   const rows = 24;
   const pos = [];
   const flow = [];
@@ -495,6 +505,7 @@ function cliffVeins(grid, track, side, rand, material) {
   for (let u = 6 + rand() * 12; u < grid.length - 6; u += 14 + rand() * 20) {
     const phase = rand() * 6.3;
     const peak = 14 + rand() * (rows - 15);
+    if (busy(grid[Math.floor(u)][0][3], side, 58)) continue;
     const main = (k) => u + 1.1 * Math.sin(k * 0.34 + phase) + 0.35 * Math.sin(k * 0.93 + phase * 2);
     const width = 1.7 + rand() * 1.5;
     strand(main, peak, 0, width);
@@ -662,22 +673,36 @@ function spires(batch, x, y, z, rand, scale) {
   }
 }
 
-function basaltStack(batch, x, y, z, rand) {
-  const count = 4 + Math.floor(rand() * 5);
+function basaltStack(batch, x, y, z, rand, scale = 1, fits = () => true) {
+  const count = 5 + Math.floor(rand() * 6);
+  const lean = rand() * 6.3;
   for (let k = 0; k < count; k++) {
-    const a = k * 2.4 + rand() * 0.4;
-    const out = k ? 1.5 * Math.sqrt(k) : 0;
-    const r = 0.95 + rand() * 0.25;
-    const h = (6.5 - k * 0.55) * (0.7 + rand() * 0.5);
-    batch.add(['column', 'columnLight', 'columnDark'][Math.floor(rand() * 3)], COLUMN, mat(x + Math.cos(a) * out, y - 2, z + Math.sin(a) * out, r, h, r, 0, rand() * 0.3, 0));
+    const a = k * 2.4 + lean;
+    const out = k ? 1.62 * scale * Math.sqrt(k) : 0;
+    const r = scale * (0.95 + rand() * 0.14);
+    const h = scale * (6.8 - Math.sqrt(k) * 1.5) * (0.75 + rand() * 0.45);
+    const px = x + Math.cos(a) * out;
+    const pz = z + Math.sin(a) * out;
+    if (!fits(px, pz, r)) continue;
+    const key = ['column', 'columnLight', 'columnDark'][Math.floor(rand() * 3)];
+    batch.add(key, COLUMN, mat(px, y - 2, pz, r, h, r, 0, 0.2, 0));
+    batch.add('columnTop', COLUMN, mat(px, y - 2 + h, pz, r * 0.86, 0.12 * scale, r * 0.86, 0, 0.2, 0));
   }
 }
 
-function dressBanks(batch, track, surface, height, launch, blocked, rand) {
-  const clear = (s) => track.river.drops.every((d) => Math.abs(d.s - s) > 26) && BRIDGES.every((u) => Math.abs(u * launch - s) > 16);
+const LASER = { s: 960, side: -1, out: 30 };
+const LIGHT_POSTS = [[545, -1], [1110, 1], [1340, 1], [1420, -1]];
+const KEEP_OUT = [[SPRING.s, 46, SPRING.side], [826, 44, 0], [1150, 9, 0], [LASER.s, 26, LASER.side], [690, 14, -1], [962, 14, 1]];
+
+function dressBanks(batch, track, surface, height, launch, blocked, rand, steam) {
+  const clear = (s, side) =>
+    track.river.drops.every((d) => Math.abs(d.s - s) > 26) &&
+    BRIDGES.every((u) => Math.abs(u * launch - s) > 16) &&
+    SIDE_FALLS.every(([at, bank]) => bank !== side || Math.abs(at - s) > 8);
+  const roomy = (s, side) => KEEP_OUT.every(([at, reach, bank]) => (bank && bank !== side) || Math.abs(at - s) > reach);
   for (const side of [-1, 1]) {
-    for (let s = 24; s < launch - 24; s += 7 + rand() * 6) {
-      if (!clear(s)) continue;
+    for (let s = 24; s < launch - 24; s += 6 + rand() * 5) {
+      if (!clear(s, side)) continue;
       const place = (out) => {
         const i = track.wrap(Math.round(s / track.spacing));
         const p = pointAt(track, s, side * (track.hw[i] + out));
@@ -686,40 +711,47 @@ function dressBanks(batch, track, surface, height, launch, blocked, rand) {
       };
       const roll = rand();
       const toe = place(roll < 0.3 ? 5.5 : 1.8);
-      if (toe && roll < 0.3) basaltStack(batch, toe.x, toe.y, toe.z, rand);
+      if (toe && roll < 0.3) basaltStack(batch, toe.x, toe.y, toe.z, rand, 0.85 + rand() * 0.5, (x, z, r) => surfaceGap(track, toe.i, x, z) > r + 1);
       else if (toe && roll < 0.62 && toe.y < track.level(s) + 1.5) {
         for (let k = 0; k < 2; k++) {
           const r = 0.8 + rand() * 0.9;
           batch.add(k ? 'column' : 'columnLight', ROCK, mat(toe.x + track.tx[toe.i] * k * 2.2, toe.y + r * 0.2, toe.z + track.tz[toe.i] * k * 2.2, r, r * 0.8, r, rand() * 3, rand() * 6, rand() * 3));
         }
       }
-      const brow = place(10 + rand() * 7);
-      if (brow && rand() < 0.8) jungleClump(batch, brow.x, brow.y - 0.4, brow.z, rand, 2.2 + rand() * 2.4);
-      const crown = place(16 + rand() * 16);
-      if (crown && rand() < 0.34) addPalm(batch, crown.x, crown.y - 0.4, crown.z, rand, { height: 8 + rand() * 7, lean: 0.15 + rand() * 0.35, dir: rand() * 6.3 });
+      const brow = place(9 + rand() * 6);
+      if (brow) {
+        const pick = rand();
+        if (pick < 0.5) jungleClump(batch, brow.x, brow.y - 0.4, brow.z, rand, 2 + rand() * 2.2);
+        else if (pick < 0.72) addFern(batch, brow.x, brow.y, brow.z, rand);
+        else if (pick < 0.9) addBanana(batch, brow.x, brow.y, brow.z, rand, rand() < 0.5);
+      }
+      if (!roomy(s, side)) continue;
+      const crown = place(16 + rand() * 14);
+      if (!crown) continue;
+      const pick = rand();
+      if (pick < 0.3) addPalm(batch, crown.x, crown.y - 0.4, crown.z, rand, { height: 8 + rand() * 8, lean: 0.15 + rand() * 0.35, dir: rand() * 6.3 });
+      else if (pick < 0.5) addBroadleaf(batch, crown.x, crown.y - 0.3, crown.z, rand);
+      else if (pick < 0.6) addGiant(batch, crown.x, crown.y - 0.3, crown.z, rand, 0.72);
+      else if (pick < 0.68) {
+        const size = 1.2 + rand() * 1.3;
+        sulfurVent(batch, crown.x, crown.y, crown.z, rand, size);
+        steam.push({ x: crown.x, y: crown.y + 0.5, z: crown.z, narrow: size });
+      }
     }
   }
 }
 
-async function buildCanyon(surface, batch, canyon, group, track, height, rand, tick, lavaFlow) {
+async function buildCanyon(surface, batch, canyon, trim, group, track, height, rand, tick, lavaFlow) {
   const { start, end } = track.river.flight;
   const dry = (p) => {
     const { edge, s } = surface.sample(p.x, p.z);
     return track.formAt(s) ? p : edge > 16 ? p : null;
   };
-  const rock = canyonRock();
-  for (const side of [-1, 1]) {
-    for (let s = start; s < end; s += CLIFF_SECTION) {
-      const grid = cliffGrid(surface, track, height, side, s, Math.min(end, s + CLIFF_SECTION));
-      group.add(cliffMesh(grid, side, rock));
-      group.add(cliffVeins(grid, track, side, rand, lavaFlow));
-      await tick();
-    }
-  }
   const topAt = (side) => (s) => {
     const back = cliffBack(surface, track, track.wrap(Math.round(s / track.spacing)), side);
     return height(back.x, back.z) + 1.2;
   };
+  const spills = [];
   for (let s = start + 340, k = 0; s < end - 340; s += 200 + rand() * 130, k++) {
     const side = k % 2 ? 1 : -1;
     const i = track.wrap(Math.round(s / track.spacing));
@@ -727,13 +759,40 @@ async function buildCanyon(surface, batch, canyon, group, track, height, rand, t
     const top = height(back.x, back.z);
     if (top < 40) continue;
     const width = 15 + rand() * 12;
+    spills.push({ s, side });
     group.add(cliffFall(track, side, s, width, rand() * 6.3, topAt(side), height, lavaFlow));
   }
+  const gates = [start + 560, start + 1010, start + 1500].map((near) => alcoveSpot(spills, start, near, { depth: 52, roof: 50 }));
+  const thrones = [start + 330, start + 1260].map((near) => alcoveSpot(spills, start, near, { depth: 42, roof: 74 }));
+  const alcoves = [...gates, ...thrones];
+  const busy = (s, side, reach = 34) => alcoves.some((o) => o.side === side && Math.abs(o.s - s) < reach);
+  const rock = canyonRock();
+  for (const side of [-1, 1]) {
+    for (let s = start; s < end; s += CLIFF_SECTION) {
+      const grid = cliffGrid(surface, track, height, side, s, Math.min(end, s + CLIFF_SECTION), alcoves);
+      group.add(cliffMesh(grid, side, rock));
+      group.add(cliffVeins(grid, track, side, rand, lavaFlow, busy));
+      await tick();
+    }
+  }
+  const gems = mulberry32(8802);
+  for (let s = start + 150; s < end - 150; s += 26 + gems() * 40) {
+    const side = gems() < 0.5 ? -1 : 1;
+    if (busy(s, side)) continue;
+    const p = pointAt(track, s, side * Math.max(CANYON_HALF + 5, cliffOut(s, side, 1) + 0.5));
+    crystalCluster(canyon, p.x, canyonLavaLevel(s - track.river.land.launch), p.z, gems, 4 + gems() * 5);
+  }
+  const flags = gates.flatMap(({ s, side }) => {
+    const { dx, dz } = facing(track, track.wrap(Math.round(s / track.spacing)), side, 0);
+    return siloGate(canyon, trim, { ...pointAt(track, s, side * (CANYON_HALF + 6)), yaw: Math.atan2(dx, dz) }, canyonLavaLevel(s - track.river.land.launch));
+  });
+  for (const { s, side } of thrones) lavaSkull(canyon, group, track, side, s, lavaFlow, gems);
   for (let s = start + 120, n = 0; s < end - 120; s += 7) {
     if (++n % 30 === 0) await tick();
     const i = track.wrap(Math.round(s / track.spacing));
     const fade = canyonFade(s, start, end);
     for (const side of [-1, 1]) {
+      if (busy(s, side)) continue;
       if (fade > 0.2 && rand() < 0.5) {
         const r = 1.5 + rand() * 4.5;
         const p = track.point(i, side * (cliffOut(s, side, 1) - 1 + rand() * 4));
@@ -758,6 +817,7 @@ async function buildCanyon(surface, batch, canyon, group, track, height, rand, t
       }
     }
   }
+  return flags;
 }
 
 function canyonLava(track, material) {
@@ -820,24 +880,127 @@ function overrun(track) {
   return points;
 }
 
-function buildSource(batch, group, track, rand) {
-  const lakeIdx = track.wrap(Math.round((track.river.land.lip + 26) / track.spacing));
-  const lake = track.point(lakeIdx, 0);
-  const top = track.river.top;
-  const back = new THREE.Vector3(track.nx[lakeIdx], 0, track.nz[lakeIdx]);
-  const cave = new THREE.Vector3(lake.x + back.x * 92, 0, lake.z + back.z * 92);
-  for (let k = 0; k < 34; k++) {
-    const a = (k / 34) * Math.PI;
-    const r = 10 + rand() * 7;
-    const lat = Math.cos(a) * 30;
-    const up = Math.sin(a) * 34;
-    batch.add(k % 2 ? 'basalt' : 'basaltLight', ROCK, mat(cave.x - back.z * lat, top + up + 4, cave.z + back.x * lat, r, r, r, rand(), rand() * 6, rand()));
+function facing(track, i, side, back) {
+  const x = -side * track.nx[i] - track.tx[i] * back;
+  const z = -side * track.nz[i] - track.tz[i] * back;
+  const length = Math.hypot(x, z);
+  return { dx: x / length, dz: z / length };
+}
+
+function skullSpring(group, batch, track, height, rand) {
+  const { s, side, scale } = SPRING;
+  const i = track.wrap(Math.round(s / track.spacing));
+  const hw = track.hw[i];
+  const level = track.level(s);
+  const centre = pointAt(track, s, side * (hw + 25));
+  const { dx, dz } = facing(track, i, side, 0.62);
+  const mouth = placeSkull(group, 'stone', scale, { ...centre, y: level + 33 }, Math.atan2(dx, dz), 0.06);
+  for (let k = 0; k < 15; k++) {
+    const a = Math.atan2(dz, dx) + 1.15 + (k / 14) * (Math.PI * 2 - 2.3);
+    const r = scale * (0.72 + rand() * 0.34);
+    const x = centre.x + Math.cos(a) * r;
+    const z = centre.z + Math.sin(a) * r;
+    if (surfaceGap(track, i, x, z) > 5) basaltStack(batch, x, Math.min(height(x, z), level + 6), z, rand, 1.5 + rand() * 1.3);
+    if (k % 2) jungleClump(batch, x - Math.cos(a) * 3, level + 6, z - Math.sin(a) * 3, rand, 3.5);
   }
-  const sheet = new THREE.Mesh(new THREE.CylinderGeometry(26, 34, 44, 28, 1, true, 0, Math.PI), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
-  sheet.position.set(cave.x, top + 20, cave.z);
-  sheet.rotation.y = Math.atan2(back.x, back.z) + Math.PI / 2;
-  group.add(sheet);
-  return { x: lake.x, y: top, z: lake.z, cave, back };
+  const reach = 13;
+  return { top: mouth, foot: new THREE.Vector3(mouth.x + dx * reach, level + 0.2, mouth.z + dz * reach), dx, dz, width: 12 };
+}
+
+const surfaceGap = (track, i, x, z) => Math.abs((x - track.px[i]) * track.nx[i] + (z - track.pz[i]) * track.nz[i]) - track.hw[i];
+
+function sideFalls(batch, track, height, blocked, rand) {
+  const specs = [];
+  for (const [s, side, pipe] of SIDE_FALLS) {
+    const i = track.wrap(Math.round(s / track.spacing));
+    const level = track.level(s);
+    const from = pointAt(track, s, side * (track.hw[i] + (pipe ? 3.4 : 8.5)));
+    if (blocked(from.x, from.z)) continue;
+    const { dx, dz } = facing(track, i, side, 0);
+    const ground = height(from.x, from.z);
+    const top = new THREE.Vector3(from.x, pipe ? Math.min(ground - 1, level + 11) : ground + 0.4, from.z);
+    if (top.y < level + 3.5) continue;
+    if (pipe) outfallPipe(batch, top, dx, dz);
+    else {
+      for (const edge of [-1, 1]) basaltStack(batch, from.x + track.tx[i] * edge * 5.5, ground - 1, from.z + track.tz[i] * edge * 5.5, rand, 1);
+    }
+    const reach = pipe ? 6.5 : 9;
+    specs.push({ top, foot: new THREE.Vector3(from.x + dx * reach, level + 0.2, from.z + dz * reach), dx, dz, width: pipe ? 4.4 : 5.5 + rand() * 2 });
+  }
+  return specs;
+}
+
+function mouthFall(mouth, dx, dz, width, floor, material) {
+  const pos = [];
+  const flow = [];
+  const plate = [];
+  const rows = 26;
+  const across = 8;
+  const size = plateSize(width / 2);
+  let along = 0;
+  let last = null;
+  for (let r = 0; r <= rows; r++) {
+    const t = r / rows;
+    const out = 5.5 * Math.sqrt(t) - 2;
+    const y = mouth.y + 1 - (mouth.y + 1 - floor) * t ** 1.5;
+    if (last) along += Math.hypot(out - last.out, y - last.y);
+    last = { out, y };
+    const half = (width / 2) * (1 - 0.25 * Math.sin(t * 2.8) + 0.7 * t ** 4);
+    for (let c = 0; c <= across; c++) {
+      const edge = (c / across) * 2 - 1;
+      const bow = out + 1.6 * (1 - edge * edge);
+      pos.push(mouth.x + dx * bow - dz * edge * half, y, mouth.z + dz * bow + dx * edge * half);
+      flow.push(edge, Math.abs(edge), 0);
+      plate.push((edge * half * PLATE_STRETCH) / size, along / size);
+    }
+  }
+  return new THREE.Mesh(lavaGeometry(pos, flow, plate, stripIndex(rows + 1, across)), material);
+}
+
+const LAVA_SKULL = 20;
+
+function alcoveSpot(spills, start, near, shape) {
+  let best = { reach: Infinity };
+  const first = start + Math.round((near - 120 - start) / CLIFF_STEP) * CLIFF_STEP + CLIFF_STEP / 2;
+  for (const side of [-1, 1]) {
+    for (let s = first; s <= near + 120; s += CLIFF_STEP) {
+      if (spills.some((o) => o.side === side && Math.abs(o.s - s) < 66)) continue;
+      let reach = 0;
+      for (const ds of [-28, -14, 0, 14, 28]) for (const y of [8, 22, 36, 50]) reach = Math.max(reach, cliffOut(s + ds, side, y));
+      if (reach < best.reach) best = { s, side, reach, ...shape };
+    }
+  }
+  spills.push(best);
+  return best;
+}
+
+function lavaSkull(batch, group, track, side, s, material, rand) {
+  const i = track.wrap(Math.round(s / track.spacing));
+  const y = 46;
+  const lateral = CANYON_HALF + 2 + LAVA_SKULL * 1.08;
+  const { dx, dz } = facing(track, i, side, 0.75);
+  const mouth = placeSkull(group, 'lava', LAVA_SKULL, { ...pointAt(track, s, side * lateral), y }, Math.atan2(dx, dz), 0.16);
+  const floor = canyonLavaLevel(s - track.river.land.launch);
+  group.add(mouthFall(mouth, dx, dz, 13, floor - 0.6, material));
+  const centre = pointAt(track, s, side * lateral);
+  const jaw = y - LAVA_SKULL * 1.3;
+  for (let gx = -6; gx <= 6; gx++) {
+    for (let gz = -6; gz <= 6; gz++) {
+      const ox = (gx + (gz % 2) * 0.5) * 5.4;
+      const oz = gz * 4.7;
+      const out = Math.hypot(ox, oz);
+      const front = ox * dx + oz * dz;
+      const x = centre.x + ox;
+      const z = centre.z + oz;
+      if (out > 31 || surfaceGap(track, i, x, z) < CANYON_HALF + 5 - track.hw[i]) continue;
+      if (front > LAVA_SKULL * 0.62 && Math.abs(ox * dz - oz * dx) < 10) continue;
+      const under = smooth(20, 11, out);
+      const behind = smooth(4, -16, front);
+      const top = jaw + 2 * under + (1 - under) * (behind * 34 - 7) + rand() * 6;
+      const key = ['basalt', 'rubble', 'basaltLight'][Math.floor(rand() * 3)];
+      batch.add(key, COLUMN, mat(x, floor - 3, z, 3, top - floor + 3, 3, 0, 0.2, 0));
+    }
+  }
 }
 
 export async function createVolcano(group, track, fx) {
@@ -875,14 +1038,13 @@ export async function createVolcano(group, track, fx) {
   };
 
   const batch = new Batcher();
-  const rand = mulberry32(6660);
+  const rand = mulberry32(-15145940);
   const blobs = [];
   const steam = [];
   lavaFront(track, steam);
-  const source = buildSource(batch, group, track, rand);
   const trim = new Batcher();
   const canyon = new Batcher();
-  const occupied = buildBase(batch, trim, track, height, launch);
+  const { spots, occupied } = buildBase(batch, trim, track, height, launch);
   const reachesRiver = (x, z, margin) => {
     const { edge, s } = surface.sample(x, z);
     return edge < margin && !track.formAt(s);
@@ -919,6 +1081,8 @@ export async function createVolcano(group, track, fx) {
     out[0] = Math.max(scorch, y < 3.6 ? 0 : 1 - wild(x, y, z));
     out[1] = Math.max(smooth(0.75, 1, burns.blended(x, z)), 1 - smooth(90, 112, r));
     out[2] = edge < 40 && !track.formAt(s) ? y - level : y;
+    out[3] = edge;
+    out[4] = s;
   }, tick));
   await tick();
 
@@ -1003,9 +1167,29 @@ export async function createVolcano(group, track, fx) {
       blobs.push({ x: p.x, z: p.z, rx: r * 0.9, rz: r * 0.9, rot: 0, top: level + r * 0.6, launch: true });
     }
   }
-  dressBanks(batch, track, surface, height, launch, (x, z) => occupied(x, z) || burnt(x, z) > 0.05, mulberry32(4117));
+  const props = mulberry32(4117);
+  const taken = (x, z) => occupied(x, z) || burnt(x, z) > 0.05;
+  const falls = createWaterfalls([skullSpring(group, batch, track, height, props), ...sideFalls(batch, track, height, taken, props)], props);
+  group.add(falls.group);
+  const rideRail = monorail(batch, trim, group, track, pointAt, height);
+  riverQuays(batch, trim, track, pointAt, height, spots);
+  const rideCables = cableCar(batch, trim, group, track, pointAt, height);
+  const laserIndex = track.wrap(Math.round(LASER.s / track.spacing));
+  const laserAt = pointAt(track, LASER.s, LASER.side * (track.hw[laserIndex] + LASER.out));
+  const laserYaw = facing(track, laserIndex, LASER.side, 0.9);
+  const aimLaser = doomsdayLaser(batch, trim, group, { ...laserAt, yaw: Math.atan2(laserYaw.dx, laserYaw.dz) }, height(laserAt.x, laserAt.z));
+  const posts = LIGHT_POSTS.map(([s, side]) => {
+    const i = track.wrap(Math.round(s / track.spacing));
+    const p = pointAt(track, s, side * (track.hw[i] + 14));
+    const { dx, dz } = facing(track, i, side, 0.4);
+    return { ...p, ground: height(p.x, p.z), tall: 15, yaw: Math.atan2(dx, dz), free: !taken(p.x, p.z) };
+  });
+  const sweepLights = searchlights(batch, trim, group, posts.filter((p) => p.free));
   await tick();
-  await buildCanyon(surface, batch, canyon, group, track, height, rand, tick, streamMat);
+  dressBanks(batch, track, surface, height, launch, taken, props, steam);
+  await tick();
+  const gateFlags = await buildCanyon(surface, batch, canyon, trim, group, track, height, rand, tick, streamMat);
+  const waveBanners = skullBanners(batch, group, track, pointAt, height, taken, BRIDGES.map((u) => u * launch), gateFlags);
   group.add(canyonLava(track, streamMat));
   const scenery = new THREE.Group();
   const chunks = await batch.buildAsync(scenery, 0.1, PALETTE, 120, tick);
@@ -1014,15 +1198,7 @@ export async function createVolcano(group, track, fx) {
   group.add(scenery);
   group.add(createArch(track, track.halfWidth));
 
-  const clouds = [];
-  for (let i = 0; i < 10; i++) {
-    const cloud = createCloud(rand);
-    const a = rand() * Math.PI * 2;
-    const d = 300 + rand() * 700;
-    cloud.position.set(ISLAND.x + Math.cos(a) * d, 330 + rand() * 90, ISLAND.z + Math.sin(a) * d);
-    clouds.push(cloud);
-    group.add(cloud);
-  }
+  const clouds = addCumulus(group, mulberry32(9021), 16);
 
   let gloom = 0;
   let lava = 0;
@@ -1045,6 +1221,16 @@ export async function createVolcano(group, track, fx) {
     update(t, dt, camera) {
       water.update(t);
       ocean.update(t);
+      falls.update(t, camera);
+      rideCables(t);
+      rideRail(t);
+      aimLaser(t);
+      sweepLights(t);
+      waveBanners(t);
+      for (const cloud of clouds) {
+        cloud.position.x += cloud.userData.speed * dt;
+        if (cloud.position.x > 1100) cloud.position.x = -1100;
+      }
       ocean.mesh.position.x = Math.round(camera.position.x / 30) * 30;
       ocean.mesh.position.z = Math.round(camera.position.z / 30) * 30;
       for (const f of rapids) f.material.uniforms.uTime.value = t;
@@ -1052,7 +1238,8 @@ export async function createVolcano(group, track, fx) {
       for (const v of steam) {
         if (Math.random() > dt * 9 || Math.hypot(v.x - camera.position.x, v.z - camera.position.z) > 320) continue;
         const power = v.blast ? 1.3 : 1;
-        fx.puffs.emit(v.x + (Math.random() - 0.5) * 8, v.y, v.z + (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 3, (5 + Math.random() * 7) * power, (Math.random() - 0.5) * 3, (1.4 + Math.random() * 2) * Math.sqrt(power), 1.6, 0xffffff, -0.6, 0.4, 0);
+        const wide = v.narrow ?? 8;
+        fx.puffs.emit(v.x + (Math.random() - 0.5) * wide, v.y, v.z + (Math.random() - 0.5) * wide, (Math.random() - 0.5) * 3 + (v.narrow ? 2.4 : 0), (5 + Math.random() * 7) * power, (Math.random() - 0.5) * 3, (v.narrow ? 0.5 + Math.random() * 1.1 : 1.4 + Math.random() * 2) * Math.sqrt(power), 1.6, 0xffffff, -0.6, 0.4, 0);
       }
       for (let k = Math.floor(dt * 34 * gloom + Math.random()); k > 0; k--) {
         const a = Math.random() * 6.3;
@@ -1073,11 +1260,6 @@ export async function createVolcano(group, track, fx) {
         paintLight(gloom);
       }
       spout.scale.set(1 + 0.12 * Math.sin(t * 7), 62 + 26 * Math.sin(t * 1.7) + 12 * Math.sin(t * 4.3), 1 + 0.12 * Math.cos(t * 6));
-      if (Math.random() < dt * 60) {
-        const a = Math.random() * 6.3;
-        const r = 12 + Math.random() * 22;
-        fx.puffs.emit(source.cave.x + Math.cos(a) * r, source.y + 2, source.cave.z + Math.sin(a) * r, (Math.random() - 0.5) * 6, 24 + Math.random() * 30, (Math.random() - 0.5) * 6, 2 + Math.random() * 3, 3, 0xffffff, 8, 0.2, 0);
-      }
       if (Math.random() < dt * 24) {
         const a = Math.random() * 6.3;
         const r = Math.random() * 46;
