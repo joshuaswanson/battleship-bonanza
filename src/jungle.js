@@ -1029,83 +1029,94 @@ export function buildTorches(batch, torches) {
 }
 
 
-function tikiLimb(put, key, a, b, r) {
-  const mid = a.clone().add(b).multiplyScalar(0.5);
-  const dir = b.clone().sub(a);
-  const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize()));
-  put(key, TIKI_LIMB, mid.x, mid.y, mid.z, r, dir.length(), r, e.x, e.y, e.z);
-  put(key, SOFT, b.x, b.y, b.z, r, r, r);
-}
-
-const TIKI_LIMB = new THREE.CylinderGeometry(1, 1, 1, 14);
 const HEAD = new THREE.LatheGeometry(
   [[0.01, 0], [0.86, 0.04], [0.98, 0.25], [1.0, 0.55], [0.96, 0.8], [0.82, 0.95], [0.5, 1.02], [0.01, 1.03]].map(([r, y]) => new THREE.Vector2(r, y)),
   28,
 );
-const TRUNK_BODY = new THREE.LatheGeometry(
-  [[0.01, 0], [0.86, 0], [0.92, 0.15], [1.0, 0.45], [0.95, 0.75], [0.8, 0.95], [0.7, 1], [0.01, 1]].map(([r, y]) => new THREE.Vector2(r, y)),
-  24,
-);
 const RING = new THREE.TorusGeometry(1, 0.22, 8, 24);
 const SOFT = new THREE.SphereGeometry(1, 16, 12);
-const WEDGE = new THREE.ConeGeometry(1, 1, 3);
-const FEATHER_TALL = new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0);
-const PLINTH = new THREE.CylinderGeometry(1, 1.1, 1, 10);
+// Carved panels face local +Z. Build mirrored outlines explicitly so both
+// halves keep outward normals when the batch bakes their transforms.
+function carving(points, depth = 0.18, bevel = 0.045) {
+  const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
+  return new THREE.ExtrudeGeometry(shape, {
+    depth, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 1,
+  });
+}
 
+const plume = carving([[-0.22,0],[-0.75,2],[-0.38,1.9],[-0.76,2.4],[-0.61,3.8],[0,5],
+  [0.61,3.8],[0.72,2.9],[0.4,2.6],[0.73,2.7],[0.62,1.7],[0.2,0]]);
+const plumeTip = carving([[-0.59,3.8],[0,5],[0.59,3.8],[0,3.35]], 0.04, 0.015);
+const quill = carving([[-0.09,0],[0,3.95],[0.09,0]], 0.05, 0.01);
+const diamond = carving([[0,-1],[1,0],[0,1],[-1,0]]);
+const tooth = carving([[-0.21,0],[-0.17,0.44],[0.15,0.44],[0.21,0]], 0.21);
 const TIKI_SCALE = 3;
+const TIKI_PERCH = 3;
 
 export function tikiHead(batch, x, y, z, yaw, rand, { snarl, crown }) {
   const put = frame(batch, x, y, z, yaw, 0, 0, TIKI_SCALE);
   const V = (a, b, c) => new THREE.Vector3(a, b, c);
+  const [paint, accent] = crown;
   put('tikiWood', HEAD, 0, -1.2, 0, 3.3, 10.4, 2.9);
   for (const yy of [0.2, 8.4]) put('tikiDark', RING, 0, yy, 0.05, 3.2, 2.85, 1.1, Math.PI / 2, 0, 0);
-  for (let k = 0; k < 16; k++) {
-    const a = ((k - 7.5) / 7.5) * 1.15;
-    put(k % 2 ? 'tikiDark' : 'paintRed', WEDGE, Math.sin(a) * 3.08, 7.6, Math.cos(a) * 2.7, 0.35, 0.6, 0.16, 0, a, 0);
+  for (const yy of [7.95, 8.88]) put('paintYellow', RING, 0, yy, 0, 3.45, 3.04, 0.52, Math.PI / 2);
+  for (let k = -6; k <= 6; k++) {
+    const a = k * 0.27;
+    put(k % 2 ? paint : 'tooth', diamond, Math.sin(a) * 3.9, 8.42, Math.cos(a) * 3.49 + 0.06, 0.45, 0.39, 0.6, 0, a);
   }
-  for (const sx of [-1, 1]) {
-    put('tikiDark', BOX, sx * 1.35, 6.45, 2.62, 2.9, 0.95, 1.2, 0, 0, sx * 0.38);
-    put('tikiLight', BOX, sx * 1.35, 6.85, 2.5, 2.9, 0.3, 1.1, 0, 0, sx * 0.38);
-    put('mouth', SOFT, sx * 1.3, 5.45, 2.55, 1.15, 0.72, 0.42, 0, 0, sx * 0.3);
-    put('tikiDark', RING, sx * 1.3, 5.45, 2.6, 1.2, 0.85, 0.7, 0, 0, sx * 0.3);
-    for (let d = 0; d < 3; d++) put('paintRed', BOX, sx * (0.85 + d * 0.38), 4.25 - d * 0.12, 2.86, 0.14, 1.1 + d * 0.15, 0.06, 0, 0, sx * 0.1);
-    put('tikiWood', SOFT, sx * 2.05, 4.25, 2.15, 0.95, 0.75, 0.75);
-    put('tikiWood', SOFT, sx * 3.2, 5, 0.2, 0.55, 1.9, 1.1);
-    put('tikiDark', RING, sx * 3.5, 5, 0.25, 0.55, 0.75, 0.5, 0, Math.PI / 2, 0);
-    put('tikiDark', RING, sx * 3.5, 5, 0.25, 0.28, 0.38, 0.5, 0, Math.PI / 2, 0);
+
+  // Recessed jaw, with the lower row lifted on the closed-mouth guardian.
+  const floor = snarl ? 0.86 : 1.14;
+  const jaw = [[-2.56,2.55],[-1.88,3.25],[1.88,3.25],[2.56,2.55],[2.22,floor+0.38],
+    [1.54,floor],[-1.54,floor],[-2.22,floor+0.38]];
+  put('tikiDark', carving(jaw, 0.48, 0.26), 0, -0.31, 2.4, 1.09, 1.13, 1);
+  put(paint, carving(jaw, 0.22, 0.14), 0, -0.16, 2.94, 1.04, 1.07, 1);
+  put('mouth', carving(jaw), 0, 0, 3.13, 1, 1, 1);
+  for (let k = -2; k <= 2; k++) {
+    put('tooth', tooth, k * 0.52, 3.21, 3.57, 1, 1.25 - 0.12 * Math.abs(k), 1, Math.PI, 0, 0);
+    put('tooth', tooth, k * 0.52, floor, 3.35, 1, 0.76 + 0.1 * Math.abs(k), 1);
   }
-  put('tikiWood', BOX, 0, 5.4, 2.75, 0.75, 1.9, 0.9);
-  put('tikiWood', SOFT, 0, 4.15, 3.0, 1.45, 1.05, 0.95);
-  for (const sx of [-1, 1]) put('mouth', SOFT, sx * 0.55, 3.75, 3.6, 0.3, 0.2, 0.18);
-  const open = snarl ? 1.35 : 1.1;
-  put('tikiLight', RING, 0, 2.2, 2.6, 2.5, open, 1.3);
-  put('mouth', SOFT, 0, 2.2, 2.62, 2.25, open * 0.9, 0.5);
-  for (let k = 0; k < 9; k++) {
-    const tx = -1.9 + k * 0.475;
-    const fang = k === 1 || k === 7;
-    const len = fang ? 1.25 : 0.45 + (k % 2) * 0.12;
-    const tz = 2.95 - Math.abs(tx) * 0.12;
-    put('tooth', CONE, tx, 2.2 + open * 0.72 - len / 2, tz, fang ? 0.26 : 0.19, len, fang ? 0.26 : 0.17, Math.PI, 0, 0);
-    if (k > 0 && k < 8) {
-      const low = k === 2 || k === 6 ? 0.85 : 0.4;
-      put('tooth', CONE, tx, 2.2 - open * 0.7 + low / 2, tz, k === 2 || k === 6 ? 0.22 : 0.17, low, 0.16);
+  for (const s of [-1, 1]) {
+    const panel = (key, points, front, depth = 0.3, bevel = 0.06) =>
+      put(key, carving(points.map(([u, v]) => [s * u, v]), depth, bevel), 0, 0, front - depth, 1, 1, 1);
+    put('tikiDark', SOFT, s * 3.2, 5, 0.72, 0.95, 1.75, 0.92);
+    for (const [radius, key, dz] of [[0.86, 'paintYellow', 1.4], [0.54, paint, 1.6]]) {
+      put(key, RING, s * 3.34, 5.2, dz, radius, radius, 0.9, 0, s * 0.48);
     }
+    put('paintYellow', RING, s * 3.48, 3.35, 1.22, 0.49, 0.81, 0.66);
+    put('mouth', SOFT, s * 1.35, 5.45, 2.68, 1.37, 0.93, 0.58, 0, 0, s * 0.32);
+    put('tikiDark', RING, s * 1.35, 5.45, 2.81, 1.21, 0.9, 1.1, 0, 0, s * 0.32);
+    panel('tikiLight', [[0.8,4.52],[2,4.64],[3,5.25],[2.72,3.43],[2.25,3.12],[1.3,3.45]], 3, 1.15);
+    for (let n = 0; n < 2; n++) {
+      const u = 1.35 + n * 0.55;
+      panel(paint, [[u,4.28],[u+0.36,4.4],[u+0.13,3.54]], 3.09, 0.08, 0.02);
+    }
+    panel('tikiDark', [[0.06,5.88],[0.06,6.65],[2.2,7.53],[3.22,7.24],[2.56,6.4],[0.6,5.65]], 3.44, 1.65, 0.12);
+    panel('tikiLight', [[0.22,6.59],[2.22,7.39],[2.92,7.18],[2.31,7.08],[0.22,6.22]], 3.61);
+    panel(paint, [[0.44,6.06],[2.37,6.86],[2.69,6.97],[2.41,6.63]], 3.61, 0.12, 0.025);
+    panel('tooth', [[1.36,3.17],[1.97,3.13],[1.88,2.43],[1.53,snarl ? 1.7 : 2.02],[1.57,2.53]], 3.71);
+    panel('tooth', [[1.45,floor],[1.92,floor+0.23],[2.05,floor+0.98]], 3.62);
   }
-  put('tikiWood', SOFT, 0, 0.55, 2.3, 2.1, 0.75, 0.9);
-  for (const [cx, cy, len, rot] of [[-2.1, 7.2, 2.4, 0.5], [1.6, 2.9, 1.6, -0.9], [2.5, 6.4, 1.9, 0.2]]) {
-    put('mouth', BOX, cx, cy, 2.6, 0.08, len, 0.1, 0, 0, rot);
-    put('mouth', BOX, cx + Math.sin(rot) * len * 0.4, cy - Math.cos(rot) * len * 0.45, 2.6, 0.07, len * 0.5, 0.1, 0, 0, rot - 0.7);
+  put('paintYellow', diamond, 0, 7.31, 3.47, 0.7, 0.88, 1);
+  put(paint, diamond, 0, 7.31, 3.75, 0.42, 0.56, 1);
+  put('tikiWood', carving([[-0.23,6.08],[-0.49,4.74],[-1,4.17],[-0.96,3.72],[0,3.46],
+    [0.96,3.72],[1,4.17],[0.49,4.74],[0.23,6.08]], 1.14, 0.14), 0, 0, 2.82, 1, 1, 1);
+  put('tikiLight', diamond, 0, 4.93, 4.09, 0.31, 1.22, 1.2);
+  for (const s of [-1, 1]) put('mouth', SOFT, s * 0.61, 3.89, 4.1, 0.29, 0.13, 0.07, 0, 0, s * 0.32);
+
+  for (let k = -5; k <= 5; k++) {
+    const a = k * 0.23;
+    const length = (3 + Math.cos(a) * 2.2 + rand() * 0.8) * (k % 2 ? 0.82 : 1);
+    const layer = (key, geo, offset) => put(key, geo, Math.sin(a) * 2.45, 8.65,
+      Math.cos(a) * 1.65 + offset + (k % 2 ? 0.4 : 0), 1, length / 5, 1, -0.12, 0, -a);
+    layer(k % 2 ? accent : paint, plume, 0);
+    layer(k % 2 ? paint : 'paintYellow', plumeTip, 0.24);
+    layer('tooth', quill, 0.32);
   }
-  for (let k = 0; k < 11; k++) {
-    const a = ((k - 5) / 5) * 1.3;
-    const len = 2.6 + Math.cos(a) * 2.2 + rand() * 0.8;
-    put(k % 2 ? crown[1] : 'tikiDark', FEATHER_TALL, Math.sin(a) * 2.4, 8.8, Math.cos(a) * 0.9 - 0.2, k % 2 ? 0.32 : 0.45, len, k % 2 ? 0.16 : 0.3, -0.12, 0, -a * 0.8);
-  }
-  put(crown[0], RING, 0, 8.85, 0.05, 2.9, 2.55, 1.6, Math.PI / 2, 0, 0);
   for (let k = 0; k < 6; k++) put('moss', SOFT, (rand() - 0.5) * 5, 9 + rand() * 0.4, (rand() - 0.5) * 3, 0.9 + rand() * 0.6, 0.35, 0.8);
   for (let k = 0; k < 5; k++) put('moss', SOFT, (rand() < 0.5 ? -1 : 1) * (2.6 + rand() * 0.5), 1 + rand() * 6, (rand() - 0.2) * 2, 0.5, 0.9 + rand(), 0.4);
   const world = (v) => v.multiplyScalar(TIKI_SCALE).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(new THREE.Vector3(x, y, z));
-  return { eyes: [world(V(-1.3, 5.45, 2.98)), world(V(1.3, 5.45, 2.98))], mouth: world(V(0, 1.75, 3.15)) };
+  return { eyes: [world(V(-1.3, 5.45, 3.26)), world(V(1.3, 5.45, 3.26))], mouth: world(V(0, 1.2, 3.5)) };
 }
 
 function buildTikis(track, k, levelAt, batch, rand, ground) {
@@ -1131,12 +1142,13 @@ function buildTikis(track, k, levelAt, batch, rand, ground) {
       batch.add(n % 3 ? 'caveRock' : 'caveRockDark', STONES[n % STONES.length], mat(p.x + Math.cos(a) * r, y + 0.6, p.z + Math.sin(a) * r, s, s * 0.6, s, rand(), rand() * 6, rand()));
       if (n % 3 === 0) addFern(batch, p.x + Math.cos(a) * r, y + s * 0.6, p.z + Math.sin(a) * r, rand);
     }
-    const head = tikiHead(batch, p.x, y, p.z, yaw, rand, side < 0 ? { snarl: true, crown: ['paintRed', 'paintYellow'] } : { snarl: false, crown: ['paintTeal', 'paintRed'] });
+    const head = tikiHead(batch, p.x, y + TIKI_PERCH, p.z, yaw, rand, side < 0 ? { snarl: true, crown: ['paintRed', 'paintYellow'] } : { snarl: false, crown: ['paintTeal', 'paintRed'] });
     for (const at of head.eyes) {
       const ball = new THREE.Mesh(SOFT, eyeMat);
       ball.position.copy(at);
       ball.scale.set(0.75 * TIKI_SCALE, 0.45 * TIKI_SCALE, 0.12 * TIKI_SCALE);
-      ball.rotation.z = (at === head.eyes[0] ? 1 : -1) * 0.3;
+      ball.rotation.order = 'YXZ';
+      ball.rotation.z = (at === head.eyes[0] ? -1 : 1) * 0.3;
       ball.rotation.y = yaw;
       const core = new THREE.Mesh(SOFT, coreMat);
       core.position.copy(at).add(new THREE.Vector3(Math.sin(yaw) * 0.3, 0, Math.cos(yaw) * 0.3));
@@ -1146,7 +1158,7 @@ function buildTikis(track, k, levelAt, batch, rand, ground) {
     }
     for (const dx of [-2.6, -0.9, 0.9, 2.6]) {
       const tip = head.mouth.clone().add(new THREE.Vector3(Math.cos(yaw) * dx, 0, -Math.sin(yaw) * dx));
-      torches.push({ ...torchAt(tip, new THREE.Vector3(), 1.6), bare: true });
+      torches.push({ tip, size: 1.9, bare: true });
     }
   }
   return { eyes, torches, blobs };
