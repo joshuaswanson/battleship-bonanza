@@ -124,6 +124,70 @@ const CANYON_PAINT = /* glsl */ `
   totalEmissiveRadiance += vec3(0.70, 0.150, 0.008) * (1.0 - crisp(2.4, warmth));
 `;
 
+const LIMESTONE = /* glsl */ `
+  vec3 limestone(float u, float y, float mossy) {
+    float bend = 1.6 * (noise(vec2(u * 0.05, y * 0.04)) - 0.5) + 0.5 * sin(u * 0.13);
+    float layer = y / 3.4 + bend;
+    float row = floor(layer);
+    float wide = 5.0 + 6.0 * hash(vec2(row, 5.0));
+    float brick = u / wide + 9.0 * hash(vec2(row, 2.0)) + 0.16 * sin(y * 1.1 + row);
+    float pick = hash(vec2(floor(brick), row));
+    vec3 c = mix(vec3(0.205, 0.158, 0.108), vec3(0.310, 0.250, 0.172), step(0.45, pick));
+    c = mix(c, vec3(0.130, 0.098, 0.072), step(pick, 0.2));
+    float blurY = fwidth(layer);
+    float blurU = fwidth(brick);
+    float detail = 1.0 - smoothstep(0.15, 0.5, max(blurY, blurU));
+    float up = fract(layer);
+    float over = fract(brick);
+    c = mix(c, c * 1.32, smoothstep(0.80, 0.81 + blurY, up) * detail);
+    c = mix(c, c * 0.70, (1.0 - smoothstep(0.20, 0.21 + blurY, up)) * detail);
+    float seam = 1.0 - smoothstep(0.045, 0.05 + blurY, min(up, 1.0 - up));
+    float joint = 1.0 - smoothstep(0.022, 0.026 + blurU, min(over, 1.0 - over));
+    c = mix(c, vec3(0.038, 0.030, 0.026), max(seam, joint * 0.9) * detail);
+    float drip = noise(vec2(u * 0.55, y * 0.05 + 3.0)) * 0.6 + noise(vec2(u * 0.11, y * 0.09)) * 0.4;
+    vec3 moss = mix(vec3(0.060, 0.190, 0.026), vec3(0.120, 0.310, 0.036), crisp(0.5, noise(vec2(u * 0.9, y * 0.35))));
+    return mix(mix(c, c * 0.5, crisp(mossy - 0.035, drip)), moss, crisp(mossy, drip));
+  }
+`;
+
+const JUNGLE_PAINT = /* glsl */ `
+  vec3 facing = normalize(vFace);
+  float coarse = noise(vSpot.xz * 0.045);
+  float mid = noise(vSpot.xz * 0.17 + 9.0);
+  float small = noise(vSpot.xz * 0.75 + 31.0);
+  float near = 1.0 - smoothstep(0.1, 0.5, fwidth(vSpot.x) + fwidth(vSpot.z));
+  float wall = vLand.w < 34.0 ? vAlong : abs(facing.x) > abs(facing.z) ? vSpot.z : vSpot.x + 500.0;
+  vec3 rock = limestone(wall, vSpot.y, 0.62);
+
+  float patchy = coarse * 0.6 + mid * 0.4;
+  vec3 grass = mix(vec3(0.105, 0.335, 0.034), vec3(0.180, 0.455, 0.045), crisp(0.45, patchy));
+  grass = mix(grass, vec3(0.265, 0.560, 0.062), crisp(0.63, patchy));
+  float blades = noise(vec2(vSpot.x * 2.6 + vSpot.z * 0.8, vSpot.z * 0.7));
+  grass = mix(grass, grass * 0.76, crisp(0.70, blades) * near);
+
+  vec3 floorTone = mix(vec3(0.034, 0.150, 0.030), vec3(0.055, 0.205, 0.034), crisp(0.5, patchy));
+  vec2 litter = crackCells(vSpot.xz * 0.9 + mid);
+  float leaves = step(0.72, litter.y) * crisp(0.12, litter.x) * near;
+  floorTone = mix(floorTone, mix(vec3(0.190, 0.110, 0.034), vec3(0.095, 0.260, 0.036), step(0.86, litter.y)), leaves);
+  vec3 cover = mix(grass, floorTone, crisp(0.5, vLand.x + 0.5 * (coarse - 0.5) + 0.3 * (mid - 0.5)));
+
+  float lip = facing.y + 0.34 * (coarse - 0.5) + 0.2 * (mid - 0.5) + 0.1 * (small - 0.5);
+  vec3 painted = mix(mix(rock, rock * 0.5, crisp(0.60, lip)), cover, crisp(0.67, lip));
+
+  float ragged = 1.5 * (mid - 0.5) + 0.8 * (small - 0.5);
+  float mud = vLand.y + ragged;
+  vec3 clay = mix(vec3(0.375, 0.215, 0.098), vec3(0.480, 0.300, 0.140), crisp(0.5, patchy));
+  clay = mix(clay, clay * 0.72, crisp(0.7, small) * near);
+  painted = mix(painted, painted * 0.55, 1.0 - crisp(2.75, mud));
+  painted = mix(painted, clay, 1.0 - crisp(2.3, mud));
+  painted = mix(painted, painted * vec3(0.42, 0.50, 0.52), 1.0 - crisp(0.45, vLand.z + 0.3 * ragged));
+  diffuseColor.rgb = painted;
+`;
+
+const FACE_PAINT = /* glsl */ `
+  diffuseColor.rgb = limestone(vAlong, vSpot.y, 0.60);
+`;
+
 function painted(paint, options) {
   const material = toon(0xffffff, options);
   material.customProgramCacheKey = () => paint;
@@ -131,11 +195,12 @@ function painted(paint, options) {
     shader.vertexShader =
       'attribute vec4 aLand;\nattribute float aAlong;\nvarying vec3 vSpot;\nvarying vec3 vFace;\nvarying vec4 vLand;\nvarying float vAlong;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSpot = position;\nvFace = normal;\nvLand = aLand;\nvAlong = aAlong;');
-    shader.fragmentShader = PAINT + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n{${paint}}`);
+    shader.fragmentShader = PAINT + LIMESTONE + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n{${paint}}`);
   };
   return material;
 }
 
+export const jungleCliff = () => painted(FACE_PAINT, { side: THREE.DoubleSide });
 export const canyonRock = () => painted(CANYON_PAINT, { side: THREE.DoubleSide });
 
 const STEP = 6;
@@ -143,7 +208,10 @@ const SPLIT = 3;
 const FINE = STEP / SPLIT;
 const SUNK = -7;
 
-export async function volcanicGround(bounds, height, detailed, land, tick) {
+export const volcanicGround = (bounds, height, detailed, land, tick) => paintedGround(bounds, height, detailed, land, tick, ISLAND_PAINT);
+export const jungleGround = (bounds, height, detailed, land, tick, hollow) => paintedGround(bounds, height, detailed, land, tick, JUNGLE_PAINT, hollow);
+
+async function paintedGround(bounds, height, detailed, land, tick, paint, hollow = () => false) {
   const { minX, maxX, minZ, maxZ } = bounds;
   const cols = Math.ceil((maxX - minX) / STEP) + 1;
   const rows = Math.ceil((maxZ - minZ) / STEP) + 1;
@@ -211,7 +279,7 @@ export async function volcanicGround(bounds, height, detailed, land, tick) {
     for (let c = 0; c < cols - 1; c++) {
       if (Math.max(at(c, r), at(c + 1, r), at(c, r + 1), at(c + 1, r + 1)) < SUNK) continue;
       if (!isFine(c, r)) quad(c * SPLIT, r * SPLIT, SPLIT);
-      else for (let v = 0; v < SPLIT; v++) for (let u = 0; u < SPLIT; u++) quad(c * SPLIT + u, r * SPLIT + v, 1);
+      else for (let v = 0; v < SPLIT; v++) for (let u = 0; u < SPLIT; u++) if (!hollow(minX + (c * SPLIT + u + 0.5) * FINE, minZ + (r * SPLIT + v + 0.5) * FINE)) quad(c * SPLIT + u, r * SPLIT + v, 1);
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -220,5 +288,5 @@ export async function volcanicGround(bounds, height, detailed, land, tick) {
   geometry.setAttribute('aLand', new THREE.Float32BufferAttribute(info, 4));
   geometry.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1));
   geometry.setIndex(index);
-  return new THREE.Mesh(geometry, painted(ISLAND_PAINT));
+  return new THREE.Mesh(geometry, painted(paint));
 }

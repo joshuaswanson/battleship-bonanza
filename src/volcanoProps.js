@@ -1,16 +1,16 @@
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { toon, glow, outlineMaterial } from './toon.js';
 import { mat, ROCK, SPHERE } from './world.js';
 import { noise, smooth } from './mapKit.js';
-import { kit, hazardBand, lampPost } from './volcanoBase.js';
+import { assembly, kit } from './kit.js';
+import { hazardBand, lampPost } from './volcanoBase.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 14);
 const CONE = new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0);
 const SHARD = new THREE.CylinderGeometry(0.35, 1, 1, 5).translate(0, 0.5, 0);
 const TOOTH = new THREE.CylinderGeometry(0.8, 1, 1, 6);
-const UP = new THREE.Vector3(0, 1, 0);
 
 export const PROP_COLORS = {
   white: 0xf1ede2,
@@ -81,26 +81,6 @@ const jawPoint = (t) => {
 };
 
 const skulls = new Map();
-
-function assembly(thickness) {
-  const group = new THREE.Group();
-  const parts = new Map();
-  const put = (geometry, material, matrix, lined = true) => {
-    const part = geometry.index ? geometry.toNonIndexed() : geometry.clone();
-    for (const name of Object.keys(part.attributes)) if (name !== 'position' && name !== 'normal') part.deleteAttribute(name);
-    if (!parts.has(material)) parts.set(material, { lined, pieces: [] });
-    parts.get(material).pieces.push(part.applyMatrix4(matrix));
-  };
-  const finish = () => {
-    for (const [material, { lined, pieces }] of parts) {
-      const merged = mergeGeometries(pieces);
-      group.add(new THREE.Mesh(merged, material));
-      if (lined) group.add(new THREE.Mesh(merged, outlineMaterial(thickness)));
-    }
-    return group;
-  };
-  return { group, put, finish };
-}
 
 export function giantSkull(kind, scale) {
   const tones = kind === 'lava' ? CINDER : STONE;

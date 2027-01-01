@@ -9,7 +9,7 @@ import { PROP_COLORS, cableCar, crystalCluster, doomsdayLaser, monorail, outfall
 import { createWater } from './water.js';
 import { BASE_COLORS, BRIDGES, buildBase } from './volcanoBase.js';
 import { noise, seaStrip, smooth } from './mapKit.js';
-import { EXACT_NOISE, canyonRock, volcanicGround } from './volcanoGround.js';
+import { EXACT_NOISE, canyonRock, volcanicGround } from './paintedGround.js';
 
 const SKY = 0xbfe6f0;
 const RIM = 92;

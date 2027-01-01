@@ -3,8 +3,10 @@ import { createWater } from './water.js';
 import { toon, glow, mulberry32 } from './toon.js';
 import { groundHit } from './terrain.js';
 import { frame, STONES } from './alpine.js';
+import { jungleCliff, jungleGround } from './paintedGround.js';
+import { dressJungle, jungleSites, PROP_COLORS } from './jungleProps.js';
 import { Chopper } from './chop.js';
-import { Batcher, cullChunks, slicer, COLORS, mat, CONE, ROCK, addPalm, createSky, createCloud, createArch, SUN_DIR } from './world.js';
+import { Batcher, cullChunks, slicer, COLORS, mat, CONE, ROCK, addPalm, createSky, addCumulus, createArch, SUN_DIR } from './world.js';
 
 const CELL = 3;
 const MARGIN = 340;
@@ -13,6 +15,7 @@ const SKY_GREEN = 0xd2f2dc;
 
 export const JUNGLE_COLORS = {
   ...COLORS,
+  ...PROP_COLORS,
   bark: 0x7a5230,
   barkLight: 0x9c7046,
   barkPale: 0xb3a487,
@@ -172,6 +175,7 @@ function tikiSpots(track) {
 }
 
 const FORK_REACH = 46;
+const GORGE_REACH = 170;
 const FLIGHT_BEFORE = 30;
 const FLIGHT_SPAN = 270;
 const FLIGHT_CLEAR = 34;
@@ -187,11 +191,12 @@ function forkBounds(track) {
   return fork.box;
 }
 
-function forkAt(track, x, z) {
+function forkAt(track, x, z, reach = FORK_REACH) {
   const box = forkBounds(track);
-  if (!box || x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) return null;
+  const spare = reach - FORK_REACH;
+  if (!box || x < box.minX - spare || x > box.maxX + spare || z < box.minZ - spare || z > box.maxZ + spare) return null;
   const near = track.branchNear(x, z);
-  return near.dist < FORK_REACH ? near : null;
+  return near.dist < reach ? near : null;
 }
 
 function terrainHeight(surface, track, x, z) {
@@ -202,7 +207,8 @@ function terrainHeight(surface, track, x, z) {
   const bed = fork.level - 4 + smooth(hw - 4, hw + 7, fork.dist) * 8.5 + smooth(hw + 7, FORK_REACH, fork.dist) * 7;
   const { edge, s } = surface.sample(x, z);
   const keep = track.landAmount(s) > 0 ? 1 - smooth(1, 9, edge) : 0;
-  return height + (Math.min(height, bed) - height) * (1 - keep);
+  const valley = 1 - smooth(hw + 12, FORK_REACH, fork.dist);
+  return height + (Math.min(height, bed) - height) * (1 - keep) * valley;
 }
 
 function rawHeight(surface, track, x, z) {
@@ -211,7 +217,8 @@ function rawHeight(surface, track, x, z) {
   const dist = edge + hw;
   const bank = smooth(hw - 4, hw + 7, dist);
   const hills = smooth(hw + 7, hw + 70, dist) * (2 + 7 * noise(x, z));
-  const mountains = smooth(140, 330, dist) * 70 * (0.5 + 0.6 * noise(x * 1.7 + 300, z * 1.7));
+  const gorge = dist > 140 ? forkAt(track, x, z, GORGE_REACH) : null;
+  const mountains = smooth(140, 330, dist) * 70 * (0.5 + 0.6 * noise(x * 1.7 + 300, z * 1.7)) * (gorge ? smooth(FORK_REACH, GORGE_REACH, gorge.dist) : 1);
   const land = track.landAmount(s);
   const normal = level - 4 * (1 - land) + bank * (4.5 + 4 * (1 - land)) + hills + mountains;
   const mask = tunnelMask(track, s);
@@ -226,78 +233,26 @@ function rawHeight(surface, track, x, z) {
   return normal + (Math.max(normal, ridge) - normal) * weight;
 }
 
-async function buildTerrain(surface, track, tick) {
-  const { minX, maxX, minZ, maxZ } = surface.bounds;
-  const step = 4;
-  const cols = Math.ceil((maxX - minX) / step) + 1;
-  const rows = Math.ceil((maxZ - minZ) / step) + 1;
-  const heights = new Float32Array(cols * rows);
-  const levels = new Float32Array(cols * rows);
-  const holes = new Uint8Array(cols * rows);
-  const shade = new Float32Array(cols * rows);
-  for (let r = 0; r < rows; r++) {
-    await tick();
-    for (let c = 0; c < cols; c++) {
-      const x = minX + c * step;
-      const z = minZ + r * step;
-      heights[r * cols + c] = terrainHeight(surface, track, x, z);
-      const sampled = surface.sample(x, z);
-      levels[r * cols + c] = sampled.level;
-      const fork = forkAt(track, x, z);
-      if (fork) levels[r * cols + c] = Math.min(sampled.level, fork.level);
-      shade[r * cols + c] = smooth(9, 26, sampled.edge) * smooth(track.river.fork ? track.river.fork.halfWidth + 2 : -1, track.river.fork ? track.river.fork.halfWidth + 18 : 0, fork ? fork.dist : 99);
-      holes[r * cols + c] = isHole(surface, track, x, z) ? 1 : 0;
-    }
-  }
-  const positions = [];
-  const colors = [];
-  const grass = new THREE.Color(0x6fc94f);
-  const grassDark = new THREE.Color(0x4fae45);
-  const mud = new THREE.Color(0xc9a46b);
-  const floor = new THREE.Color(0x2c6b33);
-  const rock = new THREE.Color(0xa69b8f);
-  const rockDark = new THREE.Color(0x8b8076);
-  const tint = new THREE.Color();
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  const c3 = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const tri = (i0, i1, i2, cIdx) => {
-    if (holes[i0] || holes[i1] || holes[i2]) return;
-    for (const [v, idx] of [[a, i0], [b, i1], [c3, i2]]) {
-      const rr = Math.floor(idx / cols);
-      const cc = idx % cols;
-      v.set(minX + cc * step, heights[idx], minZ + rr * step);
-    }
-    n.subVectors(b, a).cross(c3.clone().sub(a)).normalize();
-    const lvl = levels[cIdx];
-    const steep = 1 - Math.abs(n.y);
-    const lush = noise(a.x * 3, a.z * 3) > 0.55 ? grassDark : grass;
-    for (const v of [a, b, c3]) {
-      if (steep > 0.45) {
-        const band = Math.sin(v.y * 0.9 + noise(v.x * 3, v.z * 3) * 4) * 0.5 + 0.5;
-        tint.copy(rock).lerp(rockDark, band * (steep > 0.7 ? 0.9 : 0.5));
-        if (noise(v.x * 5 + 40, v.z * 5) > 0.68 && steep < 0.8) tint.lerp(grassDark, 0.75);
-        tint.multiplyScalar(0.9 + 0.15 * noise(v.x * 9, v.z * 9));
-      }
-      else tint.copy(mud).lerp(lush, smooth(lvl + 0.4, lvl + 2.4, v.y)).lerp(floor, shade[cIdx] * 0.8);
-      positions.push(v.x, v.y, v.z);
-      colors.push(tint.r, tint.g, tint.b);
-    }
+function buildTerrain(surface, track, tick) {
+  const fork = track.river.fork;
+  const shade = (edge, near) => smooth(9, 26, edge) * (near ? smooth(fork.halfWidth + 2, fork.halfWidth + 18, near.dist) : 1);
+  const land = (x, y, z, out) => {
+    const { level, edge, s } = surface.sample(x, z);
+    const near = forkAt(track, x, z);
+    const water = near ? Math.min(level, fork.level) : level;
+    const dry = track.landAmount(s);
+    out[0] = shade(edge, near);
+    out[1] = y - water + dry * Math.max(0, edge - 3) * 0.5;
+    out[2] = y - water + dry * 9;
+    out[3] = edge;
+    out[4] = s;
   };
-  for (let r = 0; r < rows - 1; r++) {
-    await tick();
-    for (let c = 0; c < cols - 1; c++) {
-      const i = r * cols + c;
-      tri(i, i + cols, i + 1, i);
-      tri(i + 1, i + cols, i + cols + 1, i);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, toon(0xffffff, { vertexColors: true }));
+  const detailed = (x, z) => {
+    const { edge, s } = surface.sample(x, z);
+    const near = forkAt(track, x, z);
+    return edge < 26 || (near && near.dist < fork.halfWidth + 16) || (edge < 62 && tunnelMask(track, s) > 0);
+  };
+  return jungleGround(surface.bounds, (x, z) => terrainHeight(surface, track, x, z), detailed, land, tick, (x, z) => isHole(surface, track, x, z));
 }
 
 export function ribbon(track, from, to, levelAt, positions, shades, shadeAt = () => [1, 1, 1], flow = null) {
@@ -782,63 +737,6 @@ export function buildShell(track, from, to) {
   return new THREE.Mesh(geometry, toon(0x8b7d6e, { side: THREE.DoubleSide }));
 }
 
-let rockMap = null;
-function rockTexture() {
-  if (rockMap) return rockMap.clone();
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d');
-  const rand = mulberry32(99);
-  g.fillStyle = '#6b5c4c';
-  g.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; ) {
-    const h = 8 + rand() * 22;
-    const tone = 80 + rand() * 40;
-    g.fillStyle = `rgb(${tone + 14},${tone},${tone - 14})`;
-    g.beginPath();
-    g.moveTo(0, y);
-    for (let x = 0; x <= 256; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + y) * 3);
-    for (let x = 256; x >= 0; x -= 16) g.lineTo(x, y + h + Math.sin(x * 0.04 + y * 2) * 3);
-    g.fill();
-    g.strokeStyle = 'rgba(40,32,26,0.6)';
-    g.lineWidth = 1.5;
-    g.stroke();
-    y += h;
-  }
-  for (let k = 0; k < 40; k++) {
-    let x = rand() * 256;
-    let y = rand() * 256;
-    g.strokeStyle = `rgba(35,28,22,${0.4 + rand() * 0.4})`;
-    g.lineWidth = 1 + rand() * 1.5;
-    g.beginPath();
-    g.moveTo(x, y);
-    for (let n = 0; n < 4; n++) {
-      x += (rand() - 0.5) * 18;
-      y += 4 + rand() * 12;
-      g.lineTo(x, y);
-    }
-    g.stroke();
-  }
-  for (let k = 0; k < 60; k++) {
-    g.fillStyle = `rgba(${150 + rand() * 40},${140 + rand() * 30},${120 + rand() * 30},0.35)`;
-    g.fillRect(rand() * 256, rand() * 256, 2 + rand() * 6, 1 + rand() * 3);
-  }
-  for (let k = 0; k < 26; k++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const r = 6 + rand() * 18;
-    const moss = g.createRadialGradient(x, y, 0, x, y, r);
-    moss.addColorStop(0, 'rgba(80,140,58,0.9)');
-    moss.addColorStop(1, 'rgba(80,140,58,0)');
-    g.fillStyle = moss;
-    g.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  rockMap = new THREE.CanvasTexture(c);
-  rockMap.colorSpace = THREE.SRGBColorSpace;
-  rockMap.wrapS = rockMap.wrapT = THREE.RepeatWrapping;
-  return rockMap.clone();
-}
-
 function cliffDetails(batch, track, k, levelAt, top, rand) {
   const i = track.wrap(k);
   const base = levelAt(k * track.spacing);
@@ -892,7 +790,21 @@ function slopeDetails(batch, track, k, ground, rand) {
   }
 }
 
-export function buildMouth(track, k, levelAt, top, tint = 0xffffff, texture = null) {
+function texturedFace(map, tint) {
+  map.repeat.set(1 / 26, 1 / 26);
+  return toon(tint, { side: THREE.DoubleSide, map });
+}
+
+function cliffFace(track, k, levelAt, top) {
+  const mesh = buildMouth(track, k, levelAt, top, 0xffffff, null, jungleCliff());
+  const { position } = mesh.geometry.attributes;
+  const along = Float32Array.from({ length: position.count }, (_, n) => position.getX(n));
+  mesh.geometry.setAttribute('aAlong', new THREE.BufferAttribute(along, 1));
+  mesh.geometry.setAttribute('aLand', new THREE.BufferAttribute(new Float32Array(position.count * 4), 4));
+  return mesh;
+}
+
+export function buildMouth(track, k, levelAt, top, tint = 0xffffff, texture = null, material = null) {
   const hw = track.halfWidth + 14;
   const i = track.wrap(k);
   const base = levelAt(k * track.spacing);
@@ -910,9 +822,7 @@ export function buildMouth(track, k, levelAt, top, tint = 0xffffff, texture = nu
   }
   shape.holes.push(hole);
   const geometry = new THREE.ShapeGeometry(shape);
-  const map = texture ?? rockTexture();
-  map.repeat.set(1 / 26, 1 / 26);
-  const mesh = new THREE.Mesh(geometry, toon(tint, { side: THREE.DoubleSide, map }));
+  const mesh = new THREE.Mesh(geometry, material ?? texturedFace(texture, tint));
   const basis = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(track.nx[i], 0, track.nz[i]),
     new THREE.Vector3(0, 1, 0),
@@ -1164,7 +1074,6 @@ function buildTikis(track, k, levelAt, batch, rand, ground) {
   return { eyes, torches, blobs };
 }
 
-const BAMBOO = new THREE.CylinderGeometry(1, 1.1, 1, 8);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
 function buildTunnel(track, ground) {
@@ -1198,8 +1107,8 @@ function buildTunnel(track, ground) {
   group.userData.chunks = batch.build(details, 0.08, JUNGLE_COLORS);
   group.add(details);
   group.add(buildShell(track, kIn, kOut));
-  group.add(buildMouth(track, kIn, low, highLevel(track, river.tunnelIn) + LID));
-  group.add(buildMouth(track, kOut, high, highLevel(track, river.tunnelOut) + LID));
+  group.add(cliffFace(track, kIn, low, highLevel(track, river.tunnelIn) + LID));
+  group.add(cliffFace(track, kOut, high, highLevel(track, river.tunnelOut) + LID));
   group.add(buildCap(track, kOut, low, 0xdff7ec, 3));
   group.add(buildCap(track, kSeam - GHOST, high, 0x15110d));
   return group;
@@ -1332,26 +1241,26 @@ const tilted = (x, y, z, sx, sy, sz, pitch, yaw) =>
 
 const canopyKey = (rand) => ['leaf', 'leafLight', 'leafDark', 'leafTeal', 'leaf', 'leafLime'][Math.floor(rand() * 6)];
 
-function limb(batch, key, from, to, radius) {
+export function limb(batch, key, from, to, radius) {
   const dir = to.clone().sub(from);
   const len = dir.length();
   const m = new THREE.Matrix4().compose(from, new THREE.Quaternion().setFromUnitVectors(UP, dir.normalize()), new THREE.Vector3(radius, len, radius));
   batch.add(key, LIMB, m);
 }
 
-function clump(batch, c, size, rand, flat = 0.5) {
-  const key = canopyKey(rand);
+export function clump(batch, c, size, rand, flat = 0.5, pick = canopyKey) {
+  const key = pick(rand);
   const lumps = 4 + Math.floor(rand() * 3);
   for (let i = 0; i < lumps; i++) {
     const a = (i / lumps) * Math.PI * 2 + rand();
     const off = i === 0 ? 0 : size * (0.45 + rand() * 0.35);
     const r = size * (i === 0 ? 0.8 : 0.45 + rand() * 0.25);
     const drop = i === 0 ? size * 0.15 : -size * 0.1 * rand();
-    batch.add(rand() < 0.75 ? key : canopyKey(rand), CANOPY, mat(c.x + Math.cos(a) * off, c.y + drop, c.z + Math.sin(a) * off, r, r * flat, r, 0, rand() * 6, 0));
+    batch.add(rand() < 0.75 ? key : pick(rand), CANOPY, mat(c.x + Math.cos(a) * off, c.y + drop, c.z + Math.sin(a) * off, r, r * flat, r, 0, rand() * 6, 0));
   }
 }
 
-function vine(batch, top, length, rand, sway) {
+export function vine(batch, top, length, rand, sway) {
   const pts = [];
   for (let i = 0; i <= 5; i++) {
     const t = i / 5;
@@ -1379,7 +1288,7 @@ function epiphyte(batch, p, rand) {
   }
 }
 
-function tree(batch, x, y, z, rand, { height, girth, river, reach, branches, layers }) {
+export function tree(batch, x, y, z, rand, { height, girth, river, reach, branches, layers, pick }) {
   const lean = 0.06 + rand() * 0.12;
   const toward = river && rand() < 0.75 ? Math.atan2(river.z, river.x) + (rand() - 0.5) * 0.8 : rand() * Math.PI * 2;
   const bend = new THREE.Vector3(Math.cos(toward), 0, Math.sin(toward));
@@ -1405,14 +1314,14 @@ function tree(batch, x, y, z, rand, { height, girth, river, reach, branches, lay
     if (rand() < 0.35) epiphyte(batch, start.clone().lerp(end, 0.4).add(new THREE.Vector3(0, 0.3, 0)), rand);
   }
   ends.push(top.clone().add(new THREE.Vector3(0, reach * 0.35, 0)));
-  for (const e of ends) clump(batch, e, reach * (0.75 + rand() * 0.3), rand, 0.45 + rand() * 0.15);
+  for (const e of ends) clump(batch, e, reach * (0.75 + rand() * 0.3), rand, 0.45 + rand() * 0.15, pick);
   for (let l = 1; l < layers; l++) {
     const p = trunk[segs - l - 1];
     const a = rand() * Math.PI * 2;
     const len = reach * 0.6;
     const end = p.clone().add(new THREE.Vector3(Math.cos(a) * len, len * 0.3, Math.sin(a) * len));
     limb(batch, barkKey, p, end, girth * 0.22);
-    clump(batch, end, reach * 0.55, rand, 0.5);
+    clump(batch, end, reach * 0.55, rand, 0.5, pick);
   }
   const vines = Math.floor(rand() * (2 + branches));
   for (let v = 0; v < vines; v++) {
@@ -1502,7 +1411,7 @@ function leafAt(batch, key, shape, x, y, z, length, up, yaw) {
   batch.add(key, shape, tilted(x, y, z, length, length, length, -up, yaw));
 }
 
-function addBush(batch, x, y, z, rand, out = null) {
+export function addBush(batch, x, y, z, rand, out = null) {
   const leaves = 9 + Math.floor(rand() * 7);
   const size = 1.4 + rand() * 1.3;
   const key = SHRUB_KEYS[Math.floor(rand() * SHRUB_KEYS.length)];
@@ -1760,12 +1669,20 @@ export async function createJungle(group, track, fx) {
       n++;
     }
   };
+  const ground = (x, z) => terrainHeight(surface, track, x, z);
+  const trees = [];
+  const sites = jungleSites(track, ground);
+  const reserved = (x, z) => sites.some((o) => Math.hypot(x - o.x, z - o.z) < o.clear);
   const chopper = new Chopper(group);
   batch.chopper = chopper;
-  const choppable = (x, y, z, height, radius, build) => build(surface.sample(x, z).edge > 22 ? batch : chopper.plant(batch, { x, z, base: y - 1, height, radius }));
+  const choppable = (x, y, z, height, radius, build) => {
+    trees.push({ x, z });
+    if (reserved(x, z)) return build(DISCARD);
+    return build(surface.sample(x, z).edge > 22 ? batch : chopper.plant(batch, { x, z, base: y - 1, height, radius }));
+  };
   await place(300, 9, 50, (x, y, z, river) => choppable(x, y, z, 24, 1.7, (b) => addGiant(b, x, y, z, rand, 1, river)), true);
   await place(850, 6, 40, (x, y, z, river) => choppable(x, y, z, 12, 1, (b) => addBroadleaf(b, x, y, z, rand, 0.9 + rand() * 0.5, river)), true);
-  await place(500, 6, 45, (x, y, z, river, sliver) => addBanana(sliver ? DISCARD : batch, x, y, z, rand, true));
+  await place(500, 6, 45, (x, y, z, river, sliver) => addBanana(sliver || reserved(x, z) ? DISCARD : batch, x, y, z, rand, true));
   await place(180, 5, 30, (x, y, z) => {
     const height = 4 + rand() * 4;
     choppable(x, y, z, height, 0.8, (b) => addPalm(b, x, y - 0.5, z, rand, { height, lean: rand() * 0.2, dir: rand() * Math.PI * 2 }));
@@ -1807,12 +1724,12 @@ export async function createJungle(group, track, fx) {
     const z = minZ + rand() * (maxZ - minZ);
     const { dist } = surface.sample(x, z);
     if (dist < hw + 42 || dist > 260 || steep(x, z) || inFork(x, z) || flightZone(x, z)) continue;
-    addGiant(batch, x, terrainHeight(surface, track, x, z), z, rand, 1 + rand() * 0.3);
+    addGiant(reserved(x, z) ? DISCARD : batch, x, ground(x, z), z, rand, 1 + rand() * 0.3);
+    trees.push({ x, z });
     n++;
   }
   if (track.river.land) {
     const blobs = tunnel.userData.blobs;
-    const ground = (x, z) => terrainHeight(surface, track, x, z);
     buildLogJam(batch, track, rand);
     buildBlockade(batch, track, rand);
     dressTrail(batch, under, track, rand, ground, blobs);
@@ -1830,6 +1747,7 @@ export async function createJungle(group, track, fx) {
       batch.add('rock', ROCK, mat(x, big.lip.top + s * 0.3 - (along > 2 ? 4 : 0), z, s, s * 0.8, s, rand(), rand(), rand()));
     }
   }
+  const life = dressJungle({ batch, under, group, track, surface, ground, trees, sites, steep });
   const scenery = new THREE.Group();
   chopper.finish(JUNGLE_COLORS);
   const chunks = await batch.buildAsync(scenery, 0.1, JUNGLE_COLORS, 110, tick);
@@ -1838,16 +1756,7 @@ export async function createJungle(group, track, fx) {
 
   group.add(createArch(track, hw));
 
-  const clouds = [];
-  for (let i = 0; i < 12; i++) {
-    const cloud = createCloud(rand);
-    const a = rand() * Math.PI * 2;
-    const d = 150 + rand() * 600;
-    cloud.position.set(Math.cos(a) * d, 140 + rand() * 70, Math.sin(a) * d);
-    cloud.userData.speed = 2 + rand() * 3;
-    clouds.push(cloud);
-    group.add(cloud);
-  }
+  const clouds = addCumulus(group, mulberry32(5150), 16);
 
   return {
     fog,
@@ -1870,6 +1779,7 @@ export async function createJungle(group, track, fx) {
     },
     update(t, dt, camera) {
       water.update(t);
+      life(t);
       trail?.userData.update(t);
       cullChunks(chunks, camera, fog.far);
       cullChunks(undergrowth, camera, UNDER_FAR);
@@ -1888,7 +1798,7 @@ export async function createJungle(group, track, fx) {
       sky.position.copy(camera.position);
       for (const cloud of clouds) {
         cloud.position.x += cloud.userData.speed * dt;
-        if (cloud.position.x > 800) cloud.position.x = -800;
+        if (cloud.position.x > 1100) cloud.position.x = -1100;
       }
       for (const f of [big, ...falls.filter((x) => x.curtain)]) {
         const spot = f.base;

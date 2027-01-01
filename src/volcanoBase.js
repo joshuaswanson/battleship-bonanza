@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mat } from './world.js';
+import { kit } from './kit.js';
 
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 14);
@@ -28,22 +28,6 @@ export const BASE_COLORS = {
   beacon: 0xff3a30,
   emblem: 0xffb02e,
 };
-
-export function kit(batch, trim, x, y, z, yaw) {
-  const root = new THREE.Matrix4().makeRotationY(yaw).setPosition(x, y, z);
-  const place = (target) => (key, geometry, lx, ly, lz, sx = 1, sy = sx, sz = sx, rx = 0, ry = 0, rz = 0) => target.add(key, geometry, root.clone().multiply(mat(lx, ly, lz, sx, sy, sz, rx, ry, rz)));
-  const put = place(batch);
-  const up = new THREE.Vector3(0, 1, 0);
-  const span = new THREE.Vector3();
-  const beam = (key, a, b, r) => {
-    span.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    const length = span.length();
-    const q = new THREE.Quaternion().setFromUnitVectors(up, span.clone().normalize());
-    const local = new THREE.Matrix4().compose(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), q, new THREE.Vector3(r, length, r));
-    batch.add(key, BOX, root.clone().multiply(local));
-  };
-  return { put, glow: place(trim), beam };
-}
 
 export function hazardBand(k, lx, ly, lz, width, axisZ = false) {
   const count = Math.max(3, Math.round(width / 3));
