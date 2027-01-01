@@ -31,6 +31,7 @@ Pass or fail tests. `node tools/checks/all.mjs` runs all of them and lists the f
 | `afterturn.mjs` | The course stays gentle for 300 m after every transformation and after every return to a boat. Runs in Node with no browser, before each deploy |
 | `clearline.mjs [maps]` | No obstacle or solid scenery crosses the centre of the course. Runs in Node with no browser, before each deploy |
 | `chop.mjs [map]` | The laser fells trees |
+| `bay.mjs` | Checks Island Bay respawn progress through the whirlpool and flume in Node |
 | `river.mjs` | The jungle cave lift and the waterfall jump |
 | `routes.mjs [maps]` | Boats take both routes at each fork, everyone finishes, and race progress never jumps |
 | `routereturn.mjs [maps]` | Boats in either channel are tracked on that channel, and return to course points into a channel |
