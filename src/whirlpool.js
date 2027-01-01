@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { toon, INK } from './toon.js';
+import { SEA } from './water.js';
 import { BASE_SPEED } from './race/shared.js';
 
 export const HOLE_Y = 26;
@@ -193,6 +194,8 @@ const FUNNEL_FRAG = /* glsl */ `
   uniform vec2 uCenterW;
   uniform float uRim;
   uniform float uSeam;
+  uniform vec3 uSeaDeep;
+  uniform vec3 uSeaShallow;
   varying vec2 vLocal;
   varying vec3 vWorld;
   varying float vDepth;
@@ -258,7 +261,9 @@ const FUNNEL_FRAG = /* glsl */ `
     color = mix(color, foam, step(0.55, glint) * 0.6 * (0.3 + flow));
 
     color = mix(color, vec3(0.0, 0.03, 0.06), smoothstep(-uDepth * 0.7, -uDepth - 26.0, vDepth));
-    vec3 plain = mix(deep, shallow, smoothstep(0.25, 0.85, h));
+    vec3 plain = mix(uSeaDeep, uSeaShallow, smoothstep(0.25, 0.85, h));
+    plain *= mix(0.9, 1.06, step(0.62, lambert));
+    plain = mix(plain, foam, smoothstep(0.8, 0.86, rip) * 0.45);
     plain = mix(plain, foam, smoothstep(0.9, 0.96, h) * 0.7);
     color = mix(plain, color, smoothstep(uRadius + 2.0 - uSeam, uRadius + 2.0 - uSeam - uRim, r));
     gl_FragColor = vec4(color, 1.0);
@@ -276,7 +281,7 @@ function funnelGeometry(center, radius) {
   const profile = [];
   for (let i = 0; i < 16; i++) {
     const u = i / 16;
-    profile.push([1.2 + (DRAIN - 1.2) * Math.sqrt(u), -DEPTH - THROAT * Math.pow(1 - u, 1.6)]);
+    profile.push([DRAIN * Math.sqrt(u), -DEPTH - THROAT * Math.pow(1 - u, 1.6)]);
   }
   for (let i = 0; i <= 72; i++) {
     const u = i / 72;
@@ -351,7 +356,7 @@ export class Whirlpool {
     this.material = new THREE.ShaderMaterial({
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2(center.x, center.z) }, uRadius: { value: radius }, uDepth: { value: DEPTH }, uDrain: { value: DRAIN }, uCenterW: { value: new THREE.Vector2(center.x, center.z) }, uSunDir: { value: new THREE.Vector3(0.4, 1, 0.3) }, uRim: { value: RIM_BAND }, uSeam: { value: RIM_SEAM } },
+        { uTime: { value: 0 }, uCenter: { value: new THREE.Vector2(center.x, center.z) }, uRadius: { value: radius }, uDepth: { value: DEPTH }, uDrain: { value: DRAIN }, uCenterW: { value: new THREE.Vector2(center.x, center.z) }, uSunDir: { value: new THREE.Vector3(0.4, 1, 0.3) }, uRim: { value: RIM_BAND }, uSeam: { value: RIM_SEAM }, uSeaDeep: { value: new THREE.Color(SEA.deep) }, uSeaShallow: { value: new THREE.Color(SEA.shallow) } },
       ]),
       vertexShader: FUNNEL_VERT,
       fragmentShader: FUNNEL_FRAG,

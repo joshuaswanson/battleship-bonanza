@@ -1294,8 +1294,8 @@ function archGeometry(span, height, thick, rand) {
 }
 
 // The pillar layouts that follow the arches were tuned at these stream positions.
-const ARCH_SPOTS = [[405, -430], [-151, 317], [-276, 50]];
-const GATE_PILLARS = [[398, -300], [-74, 477], [-251, 101]];
+const ARCH_SPOTS = [[395, -20], [-151, 317], [-276, 50]];
+const GATE_PILLARS = [[238, -260], [-74, 477], [-251, 101]];
 
 const advance = (rand, n) => {
   for (let k = 0; k < n; k++) rand();
@@ -2051,6 +2051,9 @@ function caveFrames(site, roofed) {
   });
 }
 
+const CAVE_DUSK = 30;
+const CAVE_TINT = [0.12, 0.2, 0.23];
+
 function addCaveInterior(batch, site, scene, rand) {
   const frames = caveFrames(site, true);
   const crystals = [];
@@ -2085,21 +2088,31 @@ function addCaveInterior(batch, site, scene, rand) {
   glow.computeBoundingSphere();
   scene.add(glow);
   const water = [];
+  const shades = [];
+  const spacing = Math.hypot(frames[1].x - frames[0].x, frames[1].z - frames[0].z);
+  const shadeAt = (k) => {
+    const dark = THREE.MathUtils.smoothstep(Math.min(k, frames.length - 1 - k) * spacing, 0, CAVE_DUSK);
+    return CAVE_TINT.map((c) => 1 + (c - 1) * dark);
+  };
   for (let k = 0; k < frames.length - 1; k++) {
     const a = frames[k];
     const b = frames[k + 1];
+    const near = shadeAt(k);
+    const far = shadeAt(k + 1);
     const across = 6;
     for (let j = 0; j < across; j++) {
       const u0 = (j / across) * 2 - 1;
       const u1 = ((j + 1) / across) * 2 - 1;
       const at = (f, u) => [f.x + f.nx * u * (f.half + 3), 0.12, f.z + f.nz * u * (f.half + 3)];
       water.push(...at(a, u0), ...at(b, u0), ...at(a, u1), ...at(a, u1), ...at(b, u0), ...at(b, u1));
+      shades.push(...near, ...far, ...near, ...near, ...far, ...far);
     }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(water, 3));
+  g.setAttribute('aShade', new THREE.Float32BufferAttribute(shades, 3));
   g.computeVertexNormals();
-  const pool = createWater({ geometry: g, flat: true, deep: 0x093447, shallow: 0x146a7e, foam: 0x8fd3e6 });
+  const pool = createWater({ geometry: g, flat: true });
   pool.mesh.material.polygonOffset = true;
   pool.mesh.material.polygonOffsetFactor = -2;
   pool.mesh.material.polygonOffsetUnits = -2;
@@ -2334,7 +2347,8 @@ export function createWorld(scene, track, fx) {
   sun.position.copy(SUN_DIR).multiplyScalar(100);
   scene.add(sun);
 
-  const water = createWater({ hole: site ? [site.center.x, site.center.z, site.radius + 2] : null });
+  const hole = site ? [site.center.x, site.center.z, site.radius + 2] : null;
+  const water = createWater({ hole });
   if (site) water.mesh.position.z = 130;
   scene.add(water.mesh);
 
@@ -2397,7 +2411,7 @@ export function createWorld(scene, track, fx) {
   scene.add(waterfalls.group);
   shores.push(...addFarIslands(batch, rand, track));
   addMainland(batch, rand, site);
-  const horizon = createWater({ size: HORIZON_SEA, segments: 40, amp: 0 });
+  const horizon = createWater({ size: HORIZON_SEA, segments: 40, amp: 0, hole });
   horizon.mesh.position.y = HORIZON_DROP;
   scene.add(horizon.mesh);
   if (site) addPlateauJungle(batch, track, site, mulberry32(51407));

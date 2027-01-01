@@ -160,7 +160,9 @@ const FRAG = /* glsl */ `
   }
 `;
 
-export function createWater({ size = 1800, segments = 240, geometry = null, flat = false, amp = 1, deep = 0x0f8fb8, shallow = 0x35d6e0, foam = 0xf4fbff, flowSpeed = 0.35, rapids = 0, hole = null, holeFade = 0, scatter = false } = {}) {
+export const SEA = { deep: 0x0f8fb8, shallow: 0x35d6e0 };
+
+export function createWater({ size = 1800, segments = 240, geometry = null, flat = false, amp = 1, deep = SEA.deep, shallow = SEA.shallow, foam = 0xf4fbff, flowSpeed = 0.35, rapids = 0, hole = null, holeFade = 0, scatter = false } = {}) {
   geometry ??= new THREE.PlaneGeometry(size, size, segments, segments);
   if (!flat) geometry.rotateX(-Math.PI / 2);
   const material = new THREE.ShaderMaterial({
