@@ -27,6 +27,7 @@ const MOUTH_ROCKS = 4;
 const LAVA_CARVE = 400;
 const LAVA_ENTRY = 9;
 const LAVA_FLOOR = 0.8;
+const FLOW_MARGIN = 14;
 const BURN_CELL = 14;
 const DAY = { top: 0x2f86d8, horizon: SKY, hemiSky: 0xfff0e0, hemiGround: 0x5a6a50, hemi: 1.4, sun: 0xfff0dc, sunPower: 2.6 };
 const ASH = { top: 0x2b1c22, horizon: 0xa84e2c, hemiSky: 0xffd9c4, hemiGround: 0x4c2a26, hemi: 1.5, sun: 0xffb98c, sunPower: 2.4 };
@@ -165,10 +166,13 @@ function shapedHeight(track, edge, s, level, x, z) {
 
 const LAVA_VERT = /* glsl */ `
   attribute vec3 aFlow;
+  attribute vec2 aPlate;
   varying vec3 vWorld;
   varying vec3 vFlow;
+  varying vec2 vPlate;
   void main() {
     vFlow = aFlow;
+    vPlate = aPlate;
     vec4 world = modelMatrix * vec4(position, 1.0);
     vWorld = world.xyz;
     gl_Position = projectionMatrix * viewMatrix * world;
@@ -180,7 +184,13 @@ const LAVA_FRAG = /* glsl */ `
   uniform float uStream;
   varying vec3 vWorld;
   varying vec3 vFlow;
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  varying vec2 vPlate;
+  float hash(vec2 p) {
+    uvec2 q = uvec2(ivec2(floor(p + 0.5))) * uvec2(1597334677u, 3812015801u);
+    uint n = (q.x ^ q.y) * 1597334677u;
+    n = (n ^ (n >> 15)) * 2246822519u;
+    return float(n >> 8) / 16777216.0;
+  }
   float noise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -210,58 +220,112 @@ const LAVA_FRAG = /* glsl */ `
     return vec3(first, second - first, id);
   }
   vec3 ramp(float heat) {
-    vec3 c = mix(vec3(0.13, 0.03, 0.04), vec3(0.72, 0.08, 0.03), smoothstep(0.1, 0.45, heat));
-    c = mix(c, vec3(1.0, 0.42, 0.05), smoothstep(0.4, 0.7, heat));
-    c = mix(c, vec3(1.0, 0.84, 0.25), smoothstep(0.68, 0.9, heat));
-    return mix(c, vec3(1.0, 0.98, 0.78), smoothstep(0.9, 1.0, heat));
+    vec3 c = mix(vec3(0.11, 0.025, 0.04), vec3(0.66, 0.07, 0.03), smoothstep(0.08, 0.4, heat));
+    c = mix(c, vec3(1.0, 0.36, 0.04), smoothstep(0.36, 0.66, heat));
+    c = mix(c, vec3(1.0, 0.74, 0.14), smoothstep(0.66, 0.95, heat));
+    return mix(c, vec3(1.0, 0.95, 0.6), smoothstep(1.0, 1.25, heat));
   }
   void main() {
-    vec2 p = uStream > 0.5 ? vec2(vFlow.x * 2.2, vFlow.y * 0.05 - uTime * 0.55) : vWorld.xz * 0.05;
+    bool stream = uStream > 0.5;
+    vec2 p = stream ? vec2(vPlate.x, vPlate.y - uTime * 0.55) : vWorld.xz * 0.05;
     vec2 warp = vec2(fbm(p * 0.8 + uTime * 0.05), fbm(p * 0.8 + 11.0 - uTime * 0.04)) - 0.5;
     vec2 q = p + warp * 1.4;
+    float blur = length(fwidth(p));
     vec3 crust = cells(q, uTime * 0.3);
     vec3 fine = cells(q * 2.6 + 4.0, uTime * 0.45);
-    float seam = 1.0 - smoothstep(0.0, 0.2, crust.y);
-    float thin = 1.0 - smoothstep(0.0, 0.1, fine.y);
+    float seam = (1.0 - smoothstep(0.0, 0.2 + blur, crust.y)) * (1.0 - 0.4 * smoothstep(0.2, 0.8, blur));
+    float thin = (1.0 - smoothstep(0.0, 0.1 + blur * 2.6, fine.y)) * (1.0 - smoothstep(0.04, 0.16, blur));
     float plate = crust.z * 0.2 + fbm(q * 3.0) * 0.18;
     float pulse = 0.5 + 0.5 * sin(uTime * 1.4 + crust.z * 18.0);
     float heat = plate + seam * 0.95 + thin * 0.22 + pulse * 0.08;
-    if (uStream > 0.5) heat += 0.4 * (1.0 - smoothstep(0.1, 0.95, abs(vFlow.x)));
-    if (uStream < 0.5) heat += 0.3 * (1.0 - smoothstep(10.0, 76.0, length(vWorld.xz)));
-    gl_FragColor = vec4(ramp(heat * (1.0 - vFlow.z * 0.85)), 1.0 - smoothstep(0.7, 1.0, vFlow.z));
+    if (stream) heat += 0.36 * (1.0 - smoothstep(0.1, 0.95, abs(vFlow.x)));
+    else heat += 0.3 * (1.0 - smoothstep(10.0, 76.0, length(vWorld.xz)));
+    float shore = vFlow.y + (fbm(vPlate * 2.4) - 0.5) * 0.34 * smoothstep(0.3, 0.8, vFlow.y);
+    heat *= 1.0 - 0.94 * smoothstep(0.7, 0.84, shore);
+    float solid = 1.0 - smoothstep(0.9, 0.9 + clamp(fwidth(shore) * 1.5, 0.01, 0.1), shore);
+    float alpha = solid * (1.0 - smoothstep(0.7, 1.0, vFlow.z));
+    if (alpha < 0.05) discard;
+    gl_FragColor = vec4(ramp(heat * (1.0 - vFlow.z * 0.85)), alpha);
     #include <colorspace_fragment>
   }
 `;
 
-function lavaRibbon(points, height) {
-  const pos = [];
-  const flow = [];
+function lavaGeometry(pos, flow, plate, index) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
+  g.setAttribute('aPlate', new THREE.Float32BufferAttribute(plate, 2));
+  g.setIndex(index);
+  return g;
+}
+
+function stripIndex(rows, across) {
   const index = [];
-  points.forEach(({ x, z, width, along, cool = 0 }, k) => {
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < across; c++) {
+      const a = r * (across + 1) + c;
+      index.push(a, a + across + 1, a + 1, a + 1, a + across + 1, a + across + 2);
+    }
+  }
+  return index;
+}
+
+const plateSize = (halfWidth) => Math.min(20, Math.max(4, halfWidth * 1.6));
+const PLATE_STRETCH = 1.8;
+const RIBBON_ACROSS = 10;
+
+function drape(ground) {
+  let y = ground;
+  for (let pass = 0; pass < 5; pass++) {
+    const from = y;
+    y = from.map((row, r) => row.map((_, c) => {
+      const before = from[Math.max(0, r - 1)];
+      const after = from[Math.min(from.length - 1, r + 1)];
+      const left = row[Math.max(0, c - 1)];
+      const right = row[Math.min(row.length - 1, c + 1)];
+      return Math.max(ground[r][c], (before[c] + after[c] + row[c] * 2 + left + right) / 6);
+    }));
+  }
+  return y;
+}
+
+function lavaRibbon(points, height) {
+  const sides = Array.from({ length: RIBBON_ACROSS + 1 }, (_, c) => (c / RIBBON_ACROSS) * 2 - 1);
+  const spots = points.map(({ x, z, width }, k) => {
     const prev = points[Math.max(0, k - 1)];
     const next = points[Math.min(points.length - 1, k + 1)];
     const length = Math.hypot(next.x - prev.x, next.z - prev.z);
     const nx = -(next.z - prev.z) / length;
     const nz = (next.x - prev.x) / length;
-    for (const side of [-1, -0.45, 0, 0.45, 1]) {
-      const px = x + nx * width * side;
-      const pz = z + nz * width * side;
-      pos.push(px, height(px, pz) + 0.7 - Math.abs(side) * 0.4, pz);
-      flow.push(side, along, cool);
-    }
+    return sides.map((side) => [x + nx * width * side, z + nz * width * side]);
   });
-  for (let k = 0; k < points.length - 1; k++) {
-    for (let l = 0; l < 4; l++) {
-      const a = k * 5 + l;
-      index.push(a, a + 5, a + 1, a + 1, a + 5, a + 6);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
-  g.setIndex(index);
-  return g;
+  const level = drape(spots.map((row) => row.map(([x, z]) => height(x, z))));
+  const size = plateSize(Math.max(...points.map((p) => p.width)));
+  const middle = RIBBON_ACROSS / 2;
+  const pos = [];
+  const flow = [];
+  const plate = [];
+  let along = 0;
+  points.forEach(({ x, z, width, cool = 0 }, k) => {
+    if (k) along += Math.hypot(x - points[k - 1].x, level[k][middle] - level[k - 1][middle], z - points[k - 1].z);
+    sides.forEach((side, c) => {
+      pos.push(spots[k][c][0], level[k][c] + 0.7 - 0.5 * side * side, spots[k][c][1]);
+      flow.push(side, Math.abs(side), cool);
+      plate.push((side * width * PLATE_STRETCH) / size, along / size);
+    });
+  });
+  return lavaGeometry(pos, flow, plate, stripIndex(points.length, RIBBON_ACROSS));
 }
+
+function pointAt(track, s, lateral) {
+  const f = s / track.spacing;
+  const i = Math.floor(f);
+  const a = track.point(track.wrap(i), lateral);
+  const b = track.point(track.wrap(i + 1), lateral);
+  return { x: a.x + (b.x - a.x) * (f - i), z: a.z + (b.z - a.z) * (f - i) };
+}
+
+const canyonLavaLevel = (ahead) => LAVA_ENTRY + (LAVA_FLOOR - LAVA_ENTRY) * smooth(40, 320, ahead);
 
 function streamPoints(angle, blocked) {
   const points = [];
@@ -272,7 +336,7 @@ function streamPoints(angle, blocked) {
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
     if (blocked(x, z)) break;
-    points.push({ x, z, width: 3 + 4 * Math.min(t, 1.3) + 1.2 * Math.sin(t * 11 + angle), along: t * 150 });
+    points.push({ x, z, width: 3 + 4 * Math.min(t, 1.3) + 1.2 * Math.sin(t * 11 + angle) });
   }
   points.slice(-9).forEach((p, k) => {
     p.cool = (k + 1) / 9;
@@ -289,7 +353,7 @@ function bankPoints(track, s, side, phase, blocked) {
     const along = s + (1 - t) * 34 * Math.sin(phase) + 7 * Math.sin(t * 6 + phase);
     const p = track.point(track.wrap(Math.round(along / track.spacing)), side * (hw + 88 - t * 91));
     if (blocked(p.x, p.z)) return null;
-    points.push({ x: p.x, z: p.z, width: 2.6 + 3.4 * t + 0.9 * Math.sin(t * 13 + phase), along: t * 100, cool: 1 - smooth(0, 0.16, t) });
+    points.push({ x: p.x, z: p.z, width: 2.6 + 3.4 * t + 0.9 * Math.sin(t * 13 + phase), cool: 1 - smooth(0, 0.16, t) });
   }
   return points;
 }
@@ -306,7 +370,12 @@ const LEDGE_CINDER = new THREE.Color(0x26232a);
 const LIT_ROCK = new THREE.Color(0x6e1e0c);
 const HOT_ROCK = new THREE.Color(0xff7a22);
 const STRATUM = 11;
-const VEIN_COOL = 0.42;
+const CLIFF_STEP = 8;
+const CLIFF_SECTION = CLIFF_STEP * 52;
+const VEIN_COOL = 0.3;
+const VEIN_PROUD = 1.3;
+const FALL_SOURCE = 30;
+const FALL_DROP = 30;
 const FLOOR_COOL = 0.2;
 
 function strata(s, side, y) {
@@ -334,9 +403,8 @@ function cliffBack(surface, track, i, side) {
 
 function cliffGrid(surface, track, height, side, from, to) {
   const rows = 24;
-  const step = 8;
   const grid = [];
-  for (let s = from; s <= to + 0.1; s += step) {
+  for (let s = from; s <= to + 0.1; s += CLIFF_STEP) {
     const i = track.wrap(Math.round(s / track.spacing));
     const back = cliffBack(surface, track, i, side);
     const top = Math.max(-6, height(back.x, back.z) + 0.8);
@@ -404,104 +472,115 @@ function cliffMesh(grid, side) {
 }
 
 function cliffVeins(grid, track, side, rand, material) {
+  const rows = 24;
   const pos = [];
   const flow = [];
+  const plate = [];
   const index = [];
-  const rows = 24;
   const onCliff = (u, k) => {
     const i = Math.min(grid.length - 2, Math.max(0, Math.floor(u)));
+    const j = Math.min(rows - 1, Math.floor(k));
     const f = u - i;
-    const p = grid[i][k];
-    const q = grid[i + 1][k];
-    const inward = track.wrap(Math.round(p[3] / track.spacing));
+    const h = k - j;
+    const inward = track.wrap(Math.round(grid[i][0][3] / track.spacing));
+    const mix = (axis) => {
+      const low = grid[i][j][axis] + (grid[i + 1][j][axis] - grid[i][j][axis]) * f;
+      const high = grid[i][j + 1][axis] + (grid[i + 1][j + 1][axis] - grid[i][j + 1][axis]) * f;
+      return low + (high - low) * h;
+    };
     return {
-      x: p[0] + (q[0] - p[0]) * f - side * track.nx[inward] * 0.9,
-      y: p[1] + (q[1] - p[1]) * f,
-      z: p[2] + (q[2] - p[2]) * f - side * track.nz[inward] * 0.9,
+      x: mix(0) - side * track.nx[inward] * VEIN_PROUD,
+      y: mix(1),
+      z: mix(2) - side * track.nz[inward] * VEIN_PROUD,
       ax: track.tx[inward],
       az: track.tz[inward],
     };
   };
-  const strand = (cells) => {
+  const strand = (path, from, to, width) => {
     const first = pos.length / 3;
-    cells.forEach(({ x, y, z, ax, az, width, flat }, k) => {
-      pos.push(x - (flat ? 0 : ax * width), y - (flat ? width : 0), z - (flat ? 0 : az * width));
-      pos.push(x + (flat ? 0 : ax * width), y + (flat ? width : 0), z + (flat ? 0 : az * width));
-      flow.push(-1, k * 4, VEIN_COOL, 1, k * 4, VEIN_COOL);
-      if (k > 0) {
-        const a = first + (k - 1) * 2;
-        index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    const steps = Math.ceil((from - to) * 3);
+    let along = 0;
+    let last = null;
+    for (let n = 0; n <= steps; n++) {
+      const t = n / steps;
+      const k = from + (to - from) * t;
+      const p = onCliff(path(k), k);
+      const half = width * (0.35 + 0.65 * Math.sqrt(t)) * (1 + 0.16 * Math.sin(k * 2.1 + from));
+      if (last) along += Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z);
+      last = p;
+      for (const edge of [-1, 0, 1]) {
+        pos.push(p.x + p.ax * half * edge, p.y, p.z + p.az * half * edge);
+        flow.push(edge, Math.abs(edge), VEIN_COOL * (1 - t) + 0.9 * (1 - smooth(0, 0.12, t)) * (1 - VEIN_COOL));
+        plate.push((half * edge * PLATE_STRETCH) / 4, along / 4);
       }
-    });
+      if (n > 0) {
+        for (let c = 0; c < 2; c++) {
+          const a = first + (n - 1) * 3 + c;
+          index.push(a, a + 3, a + 1, a + 1, a + 3, a + 4);
+        }
+      }
+    }
   };
-  for (let u = 4 + rand() * 12; u < grid.length - 4; u += 14 + rand() * 22) {
-    let drift = u;
-    const cells = [];
-    const peak = Math.floor(14 + rand() * (rows - 15));
-    for (let k = peak; k >= 0; k--) {
-      drift += (rand() - 0.5) * 0.9;
-      cells.push({ ...onCliff(drift + 0.3 * Math.sin(k * 1.9), k), width: 0.9 + 1.5 * (1 - k / peak) + rand() * 0.7, flat: false });
+  for (let u = 6 + rand() * 12; u < grid.length - 6; u += 14 + rand() * 20) {
+    const phase = rand() * 6.3;
+    const peak = 14 + rand() * (rows - 15);
+    const main = (k) => u + 1.1 * Math.sin(k * 0.34 + phase) + 0.35 * Math.sin(k * 0.93 + phase * 2);
+    const width = 1.7 + rand() * 1.5;
+    strand(main, peak, 0, width);
+    if (rand() < 0.6) {
+      const fork = 4 + rand() * 6;
+      const top = Math.min(rows - 1, fork + 6 + rand() * 7);
+      const lean = (rand() < 0.5 ? -1 : 1) * (2.4 + rand() * 2);
+      strand((k) => main(k) + lean * Math.sin(((k - fork) / (top - fork)) * 1.57) ** 1.3, top, fork, width * 0.62);
     }
-    strand(cells);
   }
-  for (let u = 6 + rand() * 18; u < grid.length - 14; u += 22 + rand() * 26) {
-    let row = 3 + rand() * (rows - 8);
-    const cells = [];
-    const reach = 7 + Math.floor(rand() * 8);
-    for (let k = 0; k <= reach; k++) {
-      row += (rand() - 0.5) * 0.9;
-      cells.push({ ...onCliff(u + k, Math.max(0, Math.min(rows, Math.round(row)))), width: 0.6 + 1.1 * Math.sin((k / reach) * Math.PI), flat: true });
-    }
-    strand(cells);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
-  g.setIndex(index);
-  return new THREE.Mesh(g, material);
+  return new THREE.Mesh(lavaGeometry(pos, flow, plate, index), material);
 }
 
-function cliffFall(track, side, s, width, top, material) {
+function cliffFall(track, side, s, width, phase, topAt, height, material) {
   const pos = [];
   const flow = [];
-  const index = [];
-  const rows = 14;
-  const cols = 4;
-  for (let r = 0; r <= rows; r++) {
-    const u = r / rows;
-    const y = top + (0.2 - top) * u;
-    for (let c = 0; c <= cols; c++) {
-      const across = c / cols - 0.5;
-      const along = s + across * width;
-      const i = track.wrap(Math.round(along / track.spacing));
-      const p = track.point(i, side * (cliffOut(along, side, y) - 5));
-      pos.push(p.x, y, p.z);
-      flow.push(across * 2, u * top * 0.6, 0);
+  const plate = [];
+  const across = 8;
+  const size = plateSize(width / 2);
+  const middle = across / 2;
+  const out = (along, y, top) => [-5, 0, 5].reduce((sum, dy) => sum + cliffOut(along, side, Math.min(top, y + dy)), 0) / 3;
+  const row = (centre, half, cool, place) => {
+    for (let c = 0; c <= across; c++) {
+      const edge = (c / across) * 2 - 1;
+      const along = centre + edge * half;
+      const spot = place(along, topAt(along), edge);
+      pos.push(spot.x, spot.y, spot.z);
+      flow.push(edge, Math.abs(edge), cool);
+      plate.push((edge * half * PLATE_STRETCH) / size, 0);
     }
+  };
+  for (let k = 0; k < FALL_SOURCE; k++) {
+    const t = 1 - k / FALL_SOURCE;
+    row(s + 26 * t * Math.sin(phase + t * 3), width * (0.5 - 0.28 * t), smooth(0.75, 1, t), (along, top, edge) => {
+      const lateral = out(along, top, top) - 3 + t * 96;
+      const p = pointAt(track, along, side * lateral);
+      const shelf = lateral < CANYON_HALF + 88 ? top : -Infinity;
+      return { ...p, y: Math.max(shelf, height(p.x, p.z)) + 1.6 - 0.9 * edge * edge };
+    });
   }
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const a = r * (cols + 1) + c;
-      index.push(a, a + cols + 1, a + 1, a + 1, a + cols + 1, a + cols + 2);
-    }
+  for (let k = 0; k <= FALL_DROP; k++) {
+    const u = k / FALL_DROP;
+    const half = (width / 2) * (1 - 0.3 * Math.sin(u * 2.6) + 0.5 * u ** 3 + 0.14 * Math.sin(u * 11) * smooth(0, 0.2, u));
+    const bend = smooth(0, 0.25, u) * width * (0.3 * Math.sin(u * 5 + s) + 0.1 * Math.sin(u * 13 + s * 2));
+    row(s + bend, half, 0, (along, top, edge) => {
+      const y = top + 0.8 - (top + 1.2) * u;
+      return { ...pointAt(track, along, side * (out(along, y, top) - 5.5 + 1.5 * edge * edge)), y };
+    });
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
-  g.setIndex(index);
-  return new THREE.Mesh(g, material);
-}
-
-function fallSource(track, side, s, width, top, phase) {
-  const points = [];
-  const start = cliffOut(s, side, top) - 6;
-  for (let k = 0; k <= 30; k++) {
-    const t = k / 30;
-    const along = s + 26 * t * Math.sin(phase + t * 3);
-    const p = track.point(track.wrap(Math.round(along / track.spacing)), side * (start + t * 96));
-    points.unshift({ x: p.x, z: p.z, width: width * (0.5 - 0.3 * t), along: (1 - t) * 90, cool: smooth(0.8, 1, t) });
+  const rows = FALL_SOURCE + FALL_DROP + 1;
+  for (let r = 1, along = 0; r < rows; r++) {
+    const here = (r * (across + 1) + middle) * 3;
+    const before = here - (across + 1) * 3;
+    along += Math.hypot(pos[here] - pos[before], pos[here + 1] - pos[before + 1], pos[here + 2] - pos[before + 2]);
+    for (let c = 0; c <= across; c++) plate[(r * (across + 1) + c) * 2 + 1] = along / size;
   }
-  return points;
+  return new THREE.Mesh(lavaGeometry(pos, flow, plate, stripIndex(rows, across)), material);
 }
 
 const PLUME_CLEAR = 40;
@@ -534,11 +613,18 @@ function burnField(flows, bounds) {
       }
     }
   }
-  return (x, z) => {
-    const c = Math.round((x - bounds.minX) / BURN_CELL);
-    const r = Math.round((z - bounds.minZ) / BURN_CELL);
-    return c < 0 || r < 0 || c >= cols || r >= rows ? 0 : heat[r * cols + c];
+  const at = (c, r) => (c < 0 || r < 0 || c >= cols || r >= rows ? 0 : heat[r * cols + c]);
+  const nearest = (x, z) => at(Math.round((x - bounds.minX) / BURN_CELL), Math.round((z - bounds.minZ) / BURN_CELL));
+  const blended = (x, z) => {
+    const fx = (x - bounds.minX) / BURN_CELL;
+    const fz = (z - bounds.minZ) / BURN_CELL;
+    const c = Math.floor(fx);
+    const r = Math.floor(fz);
+    const u = fx - c;
+    const v = fz - r;
+    return (at(c, r) * (1 - u) + at(c + 1, r) * u) * (1 - v) + (at(c, r + 1) * (1 - u) + at(c + 1, r + 1) * u) * v;
   };
+  return { nearest, blended };
 }
 
 function headStream(track) {
@@ -549,8 +635,8 @@ function headStream(track) {
   const bottom = end - 200;
   for (let s = top; s >= bottom; s -= 3) {
     const t = (top - s) / (top - bottom);
-    const p = track.point(track.wrap(Math.round(s / track.spacing)), 7 * Math.sin(t * 19));
-    points.push({ x: p.x, z: p.z, width: 8 + 34 * t + 2 * Math.sin(t * 27), along: t * 680 });
+    const p = pointAt(track, s, 7 * Math.sin(t * 19));
+    points.push({ x: p.x, z: p.z, width: 8 + 34 * t + 2 * Math.sin(t * 27) });
   }
   return points;
 }
@@ -559,8 +645,14 @@ function fountain(material) {
   const g = new THREE.CylinderGeometry(2, 15, 1, 14, 8, true).translate(0, 0.5, 0);
   const uv = g.attributes.uv;
   const flow = [];
-  for (let k = 0; k < uv.count; k++) flow.push(Math.sin(uv.getX(k) * 12.6), (1 - uv.getY(k)) * 90, smooth(0.45, 1, uv.getY(k)));
+  const plate = [];
+  for (let k = 0; k < uv.count; k++) {
+    const around = Math.sin(uv.getX(k) * Math.PI * 4);
+    flow.push(around, 0, smooth(0.45, 1, uv.getY(k)));
+    plate.push(around * 2.2, (1 - uv.getY(k)) * 4.5);
+  }
   g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
+  g.setAttribute('aPlate', new THREE.Float32BufferAttribute(plate, 2));
   const mesh = new THREE.Mesh(g, material);
   mesh.position.set(0, LAVA_Y - 2, 0);
   return mesh;
@@ -605,15 +697,18 @@ async function buildCanyon(surface, batch, canyon, group, track, height, rand, t
     const { edge, s } = surface.sample(p.x, p.z);
     return track.formAt(s) ? p : edge > 16 ? p : null;
   };
-  const length = 420;
   for (const side of [-1, 1]) {
-    for (let s = start; s < end; s += length) {
-      const grid = cliffGrid(surface, track, height, side, s, Math.min(end, s + length));
+    for (let s = start; s < end; s += CLIFF_SECTION) {
+      const grid = cliffGrid(surface, track, height, side, s, Math.min(end, s + CLIFF_SECTION));
       group.add(cliffMesh(grid, side));
       group.add(cliffVeins(grid, track, side, rand, lavaFlow));
       await tick();
     }
   }
+  const topAt = (side) => (s) => {
+    const back = cliffBack(surface, track, track.wrap(Math.round(s / track.spacing)), side);
+    return height(back.x, back.z) + 1.2;
+  };
   for (let s = start + 340, k = 0; s < end - 340; s += 200 + rand() * 130, k++) {
     const side = k % 2 ? 1 : -1;
     const i = track.wrap(Math.round(s / track.spacing));
@@ -621,8 +716,7 @@ async function buildCanyon(surface, batch, canyon, group, track, height, rand, t
     const top = height(back.x, back.z);
     if (top < 40) continue;
     const width = 15 + rand() * 12;
-    group.add(cliffFall(track, side, s, width, top, lavaFlow));
-    group.add(new THREE.Mesh(lavaRibbon(fallSource(track, side, s, width, top, rand() * 6.3), height), lavaFlow));
+    group.add(cliffFall(track, side, s, width, rand() * 6.3, topAt(side), height, lavaFlow));
   }
   for (let s = start + 120, n = 0; s < end - 120; s += 7) {
     if (++n % 30 === 0) await tick();
@@ -662,33 +756,22 @@ function canyonLava(track, material) {
   const across = 12;
   const pos = [];
   const flow = [];
-  const index = [];
+  const plate = [];
   let rows = 0;
   for (let row = launch + LAVA_START; row <= end; row += 8) {
-    const y = LAVA_ENTRY + (LAVA_FLOOR - LAVA_ENTRY) * smooth(40, 320, row - launch);
     const sway = 1 - smooth(0, 44, row - launch - LAVA_START);
     for (let c = 0; c <= across; c++) {
       const u = (c / across) * 2 - 1;
       const s = frontRow(row, u, side, sway);
-      const i = track.wrap(Math.round(s / track.spacing));
       const lat = u * (cliffOut(s, Math.sign(u) || 1, 1) + 14);
-      const p = track.point(i, lat);
-      pos.push(p.x, y, p.z);
-      flow.push(lat / 24, s - launch, FLOOR_COOL);
+      const p = pointAt(track, s, lat);
+      pos.push(p.x, canyonLavaLevel(row - launch), p.z);
+      flow.push(lat / 24, 1 - smooth(0, 3, rows), FLOOR_COOL);
+      plate.push((lat * PLATE_STRETCH) / 20, (s - launch) / 20);
     }
     rows++;
   }
-  for (let r = 0; r < rows - 1; r++) {
-    for (let c = 0; c < across; c++) {
-      const a = r * (across + 1) + c;
-      index.push(a, a + across + 1, a + 1, a + 1, a + across + 1, a + across + 2);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 3));
-  g.setIndex(index);
-  return new THREE.Mesh(g, material);
+  return new THREE.Mesh(lavaGeometry(pos, flow, plate, stripIndex(rows, across)), material);
 }
 
 const uphillSide = (track, i) => (track.px[i] * track.nx[i] + track.pz[i] * track.nz[i] < 0 ? 1 : -1);
@@ -721,7 +804,7 @@ function overrun(track) {
     const t = k / 110;
     const out = OVERRUN * (1 - t);
     const wander = 26 * Math.sin(t * 7) * (1 - t);
-    points.push({ x: mouth.x + dirX * out - dirZ * wander, z: mouth.z + dirZ * out + dirX * wander, width: 9 + 34 * t * t + 2 * Math.sin(t * 19), along: t * OVERRUN, cool: 1 - smooth(0, 0.05, t) });
+    points.push({ x: mouth.x + dirX * out - dirZ * wander, z: mouth.z + dirZ * out + dirX * wander, width: 9 + 34 * t * t + 2 * Math.sin(t * 19), cool: 1 - smooth(0, 0.05, t) });
   }
   return points;
 }
@@ -804,11 +887,15 @@ export async function createVolcano(group, track, fx) {
     if (points) flows.push(points);
   }
   await tick();
-  const burnt = burnField(flows, bounds);
-  const scorched = (x, z) => Math.max(burnt(x, z), 1 - smooth(CANYON_HALF + 110, CANYON_HALF + 190, track.river.flight.dist(x, z) + (1 - track.river.flight.weight(x, z)) * 200));
+  const burns = burnField(flows, bounds);
+  const burnt = burns.nearest;
+  const canyonBurn = (x, z) => 1 - smooth(CANYON_HALF + 110, CANYON_HALF + 190, track.river.flight.dist(x, z) + (1 - track.river.flight.weight(x, z)) * 200);
+  const scorched = (x, z) => Math.max(burnt(x, z), canyonBurn(x, z));
+  const charring = (x, z) => Math.max(burns.blended(x, z), canyonBurn(x, z));
 
   const sand = new THREE.Color(0x2c2a2e);
   const mossy = new THREE.Color(0x3c7a1c);
+  const green = new THREE.Color();
   const grass = new THREE.Color(0x5e9e26);
   const dark = new THREE.Color(PALETTE.basalt);
   const pale = new THREE.Color(PALETTE.basaltLight);
@@ -817,10 +904,12 @@ export async function createVolcano(group, track, fx) {
     const r = Math.hypot(x, z);
     const steep = 1 - n.y;
     if (y < 3.6) out.copy(sand);
-    else if (y < 100 && r > 240) out.copy(grass).lerp(mossy, noise(x * 3, z * 3) > 0.55 ? 0.6 : 0);
-    else if (steep > 0.62) out.copy(noise(x * 2, z * 2) > 0.5 ? dark : pale);
-    else out.copy(noise(x * 2, z * 2) > 0.52 ? dark : pale);
-    if (y >= 3.6) out.lerp(noise(x * 2, z * 2) > 0.5 ? dark : pale, smooth(0.15, 0.6, scorched(x, z) + 0.3 * (noise(x * 4, z * 4) - 0.5)));
+    else {
+      const meadow = smooth(228, 268, r + 24 * (noise(x * 3, z * 3) - 0.5)) * (1 - smooth(88, 108, y));
+      green.copy(grass).lerp(mossy, noise(x * 3, z * 3) > 0.55 ? 0.6 : 0);
+      out.copy(noise(x * 2, z * 2) > (steep > 0.62 ? 0.5 : 0.52) ? dark : pale).lerp(green, meadow);
+    }
+    if (y >= 3.6) out.lerp(noise(x * 2, z * 2) > 0.5 ? dark : pale, smooth(0.15, 0.6, charring(x, z) + 0.3 * (noise(x * 4, z * 4) - 0.5)));
     if (r > 66 && r < 108) out.lerp(ember, (1 - smooth(80, 108, r)) * 0.6);
   }, tick, 6));
   await tick();
@@ -842,9 +931,17 @@ export async function createVolcano(group, track, fx) {
   group.add(disc(0, 0, 90, LAVA_Y - 1, lavaMat));
   const spout = fountain(streamMat);
   group.add(spout);
+  const frontSide = uphillSide(track, track.wrap(Math.round(launch / track.spacing)));
   const aboveRiver = (x, z) => {
-    const { level, s } = surface.sample(x, z);
-    return Math.max(height(x, z) + 0.9, (track.formAt(s) ? LAVA_ENTRY : level) - 0.3);
+    const { level, s, edge, idx } = surface.sample(x, z);
+    const ground = height(x, z) + 0.9;
+    if (edge > FLOW_MARGIN) return ground;
+    if (!track.formAt(s)) return Math.max(ground, level - 0.3);
+    const ahead = track.ahead(launch, s);
+    const lateral = ((x - track.px[idx]) * track.nx[idx] + (z - track.pz[idx]) * track.nz[idx]) / track.hw[idx];
+    const front = frontRow(LAVA_START, Math.max(-1, Math.min(1, lateral)), frontSide, 1);
+    const submerged = 1.6 * smooth(front + 2, front + 16, ahead);
+    return Math.max(ground, canyonLavaLevel(ahead) - 0.3 - submerged);
   };
   for (const points of flows) {
     group.add(new THREE.Mesh(lavaRibbon(points, aboveRiver), streamMat));
