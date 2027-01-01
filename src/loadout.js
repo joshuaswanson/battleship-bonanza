@@ -17,7 +17,9 @@ const POOL_RADIUS = 13;
 const BOAT_SPAN = 10.5;
 const BOAT_HEIGHT = 7.6;
 const TAP_TRAVEL = 6;
-const TILE_SPIN = 1.7;
+const LOOK_SPEED = 1.8;
+const GLANCE = 0.22;
+const PORTRAIT = { width: 0.79, height: 0.84, right: 0.82, bottom: 0.9 };
 const SLOT_KEYS = ['O', 'P'];
 const SLOT_NAMES = ['frontSlot', 'backSlot'];
 const TRAY_ORDER = GROUPS.flatMap((g) => ITEM_IDS.filter((id) => ITEMS[id].group === g.id));
@@ -117,12 +119,12 @@ export class Loadout {
     $('tiles').innerHTML = TRAY_ORDER.filter((id) => fits(id, slot))
       .map(
         (id, i) => `<button class="tile" data-id="${id}" aria-label="${itemName(id)}" style="--i:${i}">
-          <canvas></canvas><span>${itemName(id)}</span>
+          <i class="portrait"><canvas></canvas></i><span>${itemName(id)}</span>
         </button>`,
       )
       .join('');
-    this.exhibits = [...$('tiles').children].map((tile) => ({ id: tile.dataset.id, canvas: tile.querySelector('canvas'), angle: 0, spin: 0 }));
-    for (const { id, canvas } of this.exhibits) this.studio.draw(id, canvas, 0);
+    this.exhibits = [...$('tiles').children].map((tile) => ({ id: tile.dataset.id, canvas: tile.querySelector('canvas'), look: 0 }));
+    this.drawPortraits();
     for (const tile of $('tiles').children) {
       const { id } = tile.dataset;
       tile.addEventListener('click', () => this.choose(id));
@@ -165,16 +167,23 @@ export class Loadout {
   turnWeapons(dt) {
     if (this.openSlot === null) return;
     for (const exhibit of this.exhibits) {
-      const up = exhibit.id === this.spotlight || exhibit.id === this.setup.items[this.openSlot];
-      exhibit.spin += ((up ? TILE_SPIN : 0) - exhibit.spin) * (1 - Math.exp(-5 * dt));
-      if (up) exhibit.angle = (exhibit.angle + exhibit.spin * dt) % (Math.PI * 2);
-      else if (exhibit.angle) {
-        const rest = exhibit.angle > Math.PI ? Math.PI * 2 : 0;
-        exhibit.angle += (rest - exhibit.angle) * (1 - Math.exp(-7 * dt));
-        if (Math.abs(rest - exhibit.angle) < 0.01) exhibit.angle = 0;
+      const up = exhibit.id === this.spotlight;
+      if (up) exhibit.look = (exhibit.look + LOOK_SPEED * dt) % (Math.PI * 2);
+      else if (exhibit.look) {
+        const rest = exhibit.look > Math.PI ? Math.PI * 2 : 0;
+        exhibit.look += (rest - exhibit.look) * (1 - Math.exp(-7 * dt));
+        if (Math.abs(rest - exhibit.look) < 0.01) exhibit.look = 0;
       } else continue;
-      this.studio.draw(exhibit.id, exhibit.canvas, exhibit.angle);
+      this.drawPortrait(exhibit);
     }
+  }
+
+  drawPortrait({ id, canvas, look }) {
+    this.studio.draw(id, canvas, this.studio.restYaw(id) + GLANCE * Math.sin(look), PORTRAIT);
+  }
+
+  drawPortraits() {
+    for (const exhibit of this.exhibits) this.drawPortrait(exhibit);
   }
 
   showInfo(id) {
@@ -316,6 +325,7 @@ export class Loadout {
       if (!w || !h) return;
       this.renderer.setSize(w, h, false);
       this.aimCamera(true);
+      if (this.openSlot !== null) this.drawPortraits();
       if (this.boat) this.render(0);
     };
     new ResizeObserver(resize).observe(canvas);

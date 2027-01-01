@@ -1,23 +1,34 @@
 import * as THREE from 'three';
 import { buildItemModel } from './boatModel.js';
 
-const SIZE = 260;
-const VIEW = new THREE.Vector3(1, 0.7, 1.25).normalize();
-const FOV = 30;
-const ICON_CROP = 0.82;
-const TILE_CROP = 1.1;
-const FOOT_LINE = -0.66;
-const TALLEST = 0.64;
+const ICON_SIZE = 220;
+const FRAME = 1000;
+const FOV = 50;
+const CAMERA_HEIGHT = 0.16;
+const MAX_SAMPLES = 2500;
+const POSES = {
+  machinegun: { yaw: -0.86, pitch: -0.42, roll: -0.22 },
+  laser: { yaw: -0.44, pitch: -0.34, roll: -0.06 },
+  saw: { yaw: -0.72, pitch: -0.24, roll: -0.05 },
+  missiles: { yaw: -0.6, pitch: -0.22, roll: -0.05 },
+  mines: { yaw: -0.5, pitch: 0.05, roll: -0.07, size: 0.86 },
+  flamethrower: { yaw: -0.52, pitch: -0.22, roll: -0.05 },
+  spikes: { yaw: -0.5, pitch: -0.62, roll: -0.16 },
+  armor: { yaw: -0.5, pitch: -0.62, roll: -0.16 },
+  camo: { yaw: -0.5, pitch: -0.62, roll: -0.16 },
+  jetpack: { yaw: -0.62, pitch: -0.4, roll: -0.06 },
+  grapple: { yaw: -0.5, pitch: -0.36, roll: -0.06 },
+  emp: { yaw: -0.5, pitch: -0.06, roll: -0.08 },
+};
 
 export class ItemStudio {
   constructor() {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-    this.renderer.setSize(SIZE, SIZE);
     this.scene = new THREE.Scene();
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x9fd8e8, 1.6));
-    const sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
-    sun.position.set(4, 8, 6);
-    this.scene.add(sun);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8fc4e0, 1.5));
+    const key = new THREE.DirectionalLight(0xfff0d8, 2.5);
+    key.position.set(-5, 7, 6);
+    this.scene.add(key);
     this.camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
     this.stands = {};
     this.icons = {};
@@ -30,48 +41,76 @@ export class ItemStudio {
   build(id) {
     const model = buildItemModel(id, 0xff5a5f);
     model.updateMatrixWorld(true);
+    const points = [];
     const box = new THREE.Box3();
     model.traverseVisible((o) => {
       if (!o.isMesh) return;
-      o.geometry.computeBoundingBox();
-      box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld));
+      const { position } = o.geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        const p = new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld);
+        box.expandByPoint(p);
+        points.push(p);
+      }
     });
     const { center, radius } = box.getBoundingSphere(new THREE.Sphere());
     model.position.sub(center);
     const pivot = new THREE.Group();
+    pivot.rotation.order = 'ZXY';
     pivot.add(model);
-    const size = box.getSize(new THREE.Vector3());
-    const tilt = Math.asin(VIEW.y);
-    const foot = (-size.y / 2) * Math.cos(tilt) - (Math.min(size.x, size.z) / 2) * Math.sin(tilt);
-    const frame = radius * TILE_CROP;
-    const shrink = Math.min(1, (TALLEST * frame) / -foot);
-    const lift = Math.max(0, FOOT_LINE * frame - foot * shrink) / Math.cos(tilt);
-    return { pivot, lift, shrink, distance: radius / Math.sin(THREE.MathUtils.degToRad(FOV / 2)) };
+    const stand = { id, pivot, distance: radius / Math.sin(THREE.MathUtils.degToRad(FOV / 2)) };
+    this.pose(stand, POSES[id].yaw);
+    this.camera.clearViewOffset();
+    pivot.updateMatrixWorld(true);
+    const stride = Math.ceil(points.length / MAX_SAMPLES);
+    const bounds = new THREE.Box2();
+    for (let i = 0; i < points.length; i += stride) {
+      const p = points[i].sub(center).applyMatrix4(pivot.matrixWorld).project(this.camera);
+      bounds.expandByPoint(new THREE.Vector2(((p.x + 1) / 2) * FRAME, ((1 - p.y) / 2) * FRAME));
+    }
+    return Object.assign(stand, { bounds });
   }
 
-  shoot(id, angle, crop, raised = false) {
-    const { pivot, distance, lift, shrink } = this.stand(id);
-    pivot.rotation.y = angle;
-    pivot.position.y = raised ? lift : 0;
-    pivot.scale.setScalar(raised ? shrink : 1);
-    this.scene.add(pivot);
-    this.camera.position.copy(VIEW).multiplyScalar(distance * crop);
+  pose({ id, pivot, distance }, yaw) {
+    const { pitch, roll } = POSES[id];
+    pivot.rotation.set(pitch, yaw, roll);
+    this.camera.position.set(0, CAMERA_HEIGHT, 1).setLength(distance);
     this.camera.lookAt(0, 0, 0);
+    this.camera.updateMatrixWorld(true);
+  }
+
+  // `area` is where the subject stands inside the picture, as fractions of its size.
+  shoot(id, yaw, width, height, area) {
+    const stand = this.stand(id);
+    this.pose(stand, yaw);
+    const { min, max } = stand.bounds;
+    const scale = (POSES[id].size ?? 1) * Math.min((area.width * width) / (max.x - min.x), (area.height * height) / (max.y - min.y));
+    const left = Math.max((min.x + max.x) / 2 - width / 2 / scale, max.x - (area.right * width) / scale);
+    this.camera.setViewOffset(FRAME, FRAME, left, max.y - (area.bottom * height) / scale, width / scale, height / scale);
+    const { domElement } = this.renderer;
+    if (domElement.width !== width || domElement.height !== height) this.renderer.setSize(width, height, false);
+    this.scene.add(stand.pivot);
     this.renderer.render(this.scene, this.camera);
-    this.scene.remove(pivot);
+    this.scene.remove(stand.pivot);
+    return domElement;
+  }
+
+  restYaw(id) {
+    return POSES[id].yaw;
   }
 
   icon(id) {
-    if (!this.icons[id]) {
-      this.shoot(id, 0, ICON_CROP);
-      this.icons[id] = this.renderer.domElement.toDataURL('image/png');
-    }
-    return this.icons[id];
+    return (this.icons[id] ??= this.shoot(id, this.restYaw(id), ICON_SIZE, ICON_SIZE, { width: 0.96, height: 0.96, right: 0.98, bottom: 0.98 }).toDataURL('image/png'));
   }
 
-  draw(id, canvas, angle) {
-    this.shoot(id, angle, TILE_CROP, true);
-    canvas.width = canvas.height = SIZE;
-    canvas.getContext('2d').drawImage(this.renderer.domElement, 0, 0);
+  draw(id, canvas, yaw, area) {
+    const ratio = Math.min(2, devicePixelRatio) * 1.25;
+    const width = Math.round(canvas.offsetWidth * ratio);
+    const height = Math.round(canvas.offsetHeight * ratio);
+    if (!width || !height) return;
+    const picture = this.shoot(id, yaw, width, height, area);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    const pen = canvas.getContext('2d');
+    pen.clearRect(0, 0, width, height);
+    pen.drawImage(picture, 0, 0);
   }
 }

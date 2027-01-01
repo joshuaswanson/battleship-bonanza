@@ -538,12 +538,12 @@ const ITEM_TEXT = {
     jetpack: ['Jetpack', 'Wer sagt, dass Boote nicht fliegen können? Spring über Seeminen und weich Raketen und Enterhaken aus.'],
     grapple: ['Enterhaken', 'Schnapp dir ein beliebiges Boot und lass dich daran vorbeischleudern. Halt ihn nur von Kreissägen fern.'],
     emp: ['EMP', 'Schon mal versucht, alle aus- und wieder einzuschalten? Legt Waffen in der Nähe lahm und schickt Raketen weg.'],
-    machinegun: ['Maschinengewehr', 'Halt den Abzug gedrückt für einen Kugelhagel. Lass es nur nicht überhitzen!'],
+    machinegun: ['Maschinen\u00ADgewehr', 'Halt den Abzug gedrückt für einen Kugelhagel. Lass es nur nicht überhitzen!'],
     laser: ['Laser', 'Aus einem streng geheimen Waffenlabor geklaut und mit Klebeband an ein Boot gepappt. Keiner weiß, wie es funktioniert, aber es schmilzt glatt durch Panzerung.'],
     saw: ['Kreissäge', 'Groß, gruselig und ohrenbetäubend laut. Was gibt es da nicht zu lieben? Ach, haben wir erwähnt, dass sie Laser ablenkt und Enterhaken kappt?'],
     missiles: ['Lenkraketen', 'Abfeuern und vergessen. Sie jagen das nächste Boot in jeder Richtung, außer es ist getarnt.'],
     mines: ['Seeminen', 'Hinterlass ein kleines Geschenk. Drängler fliegen hoch in die Luft.'],
-    flamethrower: ['Flammenwerfer', 'Light it up up up. Wer in die Flammen gerät, brennt weiter und nimmt weiter Schaden.'],
+    flamethrower: ['Flammen\u00ADwerfer', 'Light it up up up. Wer in die Flammen gerät, brennt weiter und nimmt weiter Schaden.'],
   },
 };
 

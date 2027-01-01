@@ -1294,7 +1294,7 @@ kbd {
   top: 5.6rem;
   right: var(--edge);
   bottom: 10rem;
-  width: min(56%, 720px);
+  width: min(60%, 800px);
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
@@ -1353,10 +1353,10 @@ kbd {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   grid-auto-rows: minmax(0, 1fr);
-  gap: 1.9rem 0.7rem;
-  padding-top: 1.2rem;
+  gap: 1.7rem 0.75rem;
+  padding-top: 1.3rem;
 }
 
 .tile {
@@ -1365,11 +1365,11 @@ kbd {
   align-items: flex-end;
   justify-content: center;
   min-height: 0;
-  padding: 0 0.3rem 0.45rem;
-  font: 600 0.9rem/1.05 var(--ui);
+  padding: 0 0.15rem 0.5rem;
+  font: 600 0.88rem/1.05 var(--ui);
   color: var(--ink);
   text-align: center;
-  background: #ffffff;
+  background: radial-gradient(ellipse at 50% 38%, #ffffff 15%, #c5e9f7 75%, #9fd6ec);
   border: 3px solid var(--ink);
   border-radius: 16px;
   box-shadow: 0 4px 0 var(--ink);
@@ -1377,13 +1377,20 @@ kbd {
   transition: transform 90ms ease, box-shadow 90ms ease, background-color 120ms ease;
 }
 
-.tile canvas {
+.portrait {
   position: absolute;
-  inset: -72% -20% auto;
-  width: 140%;
-  height: 176%;
-  object-fit: contain;
-  transform-origin: 50% 75%;
+  inset: -20% -22% auto;
+  width: 144%;
+  height: 119%;
+  pointer-events: none;
+  clip-path: polygon(-20% -30%, 120% -30%, 120% 74%, 83.5% 74%, 83.5% 100%, 16.5% 100%, 16.5% 74%, -20% 74%);
+}
+
+.tile canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 80%;
   pointer-events: none;
   transition: transform 300ms cubic-bezier(0.2, 2, 0.4, 1);
   animation: weapon-in 460ms cubic-bezier(0.2, 1.7, 0.4, 1) both;
@@ -1402,7 +1409,7 @@ kbd {
 }
 
 .tile.up canvas {
-  transform: scale(1.14);
+  transform: scale(1.12);
 }
 
 .tile.picked canvas {
@@ -1426,7 +1433,28 @@ kbd {
 }
 
 .tile[aria-pressed='true'] {
-  background: var(--sun);
+  background: radial-gradient(ellipse at 50% 38%, #fff6cf 5%, var(--sun) 70%);
+}
+
+.tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tile.picked::after {
+  animation: camera-flash 420ms ease-out;
+}
+
+@keyframes camera-flash {
+  0%,
+  12% {
+    opacity: 1;
+  }
 }
 
 .tile:disabled {
@@ -1435,7 +1463,19 @@ kbd {
 }
 
 .tile span {
-  position: relative;
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  place-items: center;
+  height: 2.5em;
+  padding: 0 0.15rem;
+  background: #ffffff;
+  border-top: 3px solid var(--ink);
+  border-radius: 0 0 12px 12px;
+}
+
+.tile[aria-pressed='true'] span {
+  background: var(--sun);
 }
 
 .picker-info h2 {
@@ -2880,7 +2920,7 @@ kbd {
   .tiles {
     display: flex;
     gap: 0.8rem;
-    padding: 6.4rem 1rem 1.3rem;
+    padding: 5.2rem 1.4rem 1.3rem;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
@@ -2889,13 +2929,9 @@ kbd {
     display: none;
   }
   .tile {
-    flex: 0 0 148px;
-    height: 124px;
-    font-size: 1.05rem;
-  }
-  .tile canvas {
-    inset: -78% -20% auto;
-    height: 168%;
+    flex: 0 0 136px;
+    height: 168px;
+    font-size: 1.02rem;
   }
 
   .maps {
